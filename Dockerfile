@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential \
+        git build-essential \
         libgl1 \
         libglib2.0-0 \
         libsm6 \
@@ -59,9 +59,7 @@ COPY --chown=app:app . /app
 
 USER app
 
-EXPOSE 5555
-
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python3 -c "import cv2, flet, numpy" || exit 1
+    CMD python3 -c "import cv2, flet, numpy, grbl_core" || exit 1
 
 CMD ["python3", "gui.py"]

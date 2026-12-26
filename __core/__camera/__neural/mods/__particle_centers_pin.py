@@ -1,3 +1,5 @@
+"""Сопровождает закреплённый оператором кристалл."""
+
 from __future__ import annotations
 
 import math
@@ -10,6 +12,7 @@ from ..base import FrameContext, NeuralMod
 
 
 class Mod(NeuralMod):
+    """Обработчик выбранного этапа зрения."""
 
     name = "__particle_centers_pin"
 
@@ -27,6 +30,7 @@ class Mod(NeuralMod):
     HOLD_FRAMES: int = 18
 
     def __init__(self) -> None:
+        """Подготавливает историю и состояние закрепления."""
         self._cfg_loaded = False
         self._pinned_tid: int | None = None
         self._last_cx: float = 0.0
@@ -38,6 +42,15 @@ class Mod(NeuralMod):
         self._trail: deque[tuple[int, int]] = deque(maxlen=30)
 
     def apply(self, frame: object, context: FrameContext) -> object:
+        """Обрабатывает запрос закрепления и обновляет след объекта.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            context: Общий контекст текущего кадра.
+
+        Returns:
+            Кадр после обработки. Результаты доступны в context.shared.
+        """
         if not self._cfg_loaded:
             self._load_cfg()
             self._cfg_loaded = True
@@ -101,12 +114,23 @@ class Mod(NeuralMod):
         return frame
 
     def _find_by_tid(self, particles: list[dict], tid: int) -> dict | None:
+        """Ищет частицу по идентификатору трека.
+
+        Args:
+            particles: Частицы текущего кадра.
+            tid: Идентификатор трека.
+        """
         for p in particles:
             if p.get("tid") == tid:
                 return p
         return None
 
     def _reacquire(self, particles: list[dict]) -> dict | None:
+        """Ищет потерянную цель рядом с предыдущей позицией.
+
+        Args:
+            particles: Частицы текущего кадра.
+        """
         best, best_score = None, float("inf")
         for p in particles:
             dist = math.hypot(p["cx"] - self._last_cx, p["cy"] - self._last_cy)
@@ -133,11 +157,20 @@ class Mod(NeuralMod):
         return best
 
     def _clear_pin(self) -> None:
+        """Сбрасывает идентификатор и историю закрепления."""
         self._pinned_tid = None
         self._lost_frames = 0
         self._trail.clear()
 
     def _draw(self, frame: np.ndarray, p: dict, cam_cx: int = 0, cam_cy: int = 0) -> None:
+        """Рисует контур и траекторию закреплённой частицы.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            p: Данные частицы в пикселях.
+            cam_cx: Абсцисса центра кадра.
+            cam_cy: Ордината центра кадра.
+        """
         cx, cy = int(p["cx"]), int(p["cy"])
         w, h, angle = p["w"], p["h"], p["angle"]
 
@@ -192,6 +225,11 @@ class Mod(NeuralMod):
                     self.COLOR_PIN, 1, cv2.LINE_AA)
 
     def _draw_searching(self, frame: np.ndarray) -> None:
+        """Отмечает попытку восстановить потерянный трек.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+        """
         cx, cy = int(self._last_cx), int(self._last_cy)
         r = 20 + self._lost_frames * 2
         cv2.circle(frame, (cx, cy), r, (0, 180, 255), 1, cv2.LINE_AA)
@@ -206,6 +244,11 @@ class Mod(NeuralMod):
             cv2.polylines(frame, [pts], False, (0, 100, 140), 1, cv2.LINE_AA)
 
     def _draw_lost_banner(self, frame: np.ndarray) -> None:
+        """Уведомляет о потере закреплённого объекта.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+        """
         cx, cy = int(self._last_cx), int(self._last_cy)
         label = "PIN LOST"
         (tw, th), _ = cv2.getTextSize(label, self.FONT, 0.6, 2)
@@ -215,6 +258,7 @@ class Mod(NeuralMod):
                     (0, 0, 255), 2, cv2.LINE_AA)
 
     def _load_cfg(self) -> None:
+        """Загружает оформление и длину следа."""
         try:
             import json as _json
             from pathlib import Path

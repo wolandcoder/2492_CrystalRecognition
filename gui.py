@@ -1,3 +1,5 @@
+"""Связывает интерфейс Flet, видеопоток и действия оператора."""
+
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +10,7 @@ import logging
 import math
 import platform
 import sys
+from threading import Event
 import time
 from pathlib import Path
 
@@ -19,7 +22,8 @@ from __core.__camera import ConfigService
 from __core.__camera.__neural.base import FrameContext
 from __core.__camera.__neural.manager import NeuralManager
 from __core.__camera.video_source import VideoSourceFactory
-from __core.__movement import Mach3Bridge
+from __core.__movement import Motion
+from __core.__movement.cycle import fresh_target, run_cycle
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,13 +47,14 @@ HOTKEYS = [
     ("Захват кадра",      f"{_MOD_KEY}+Shift+C"),
     ("ПИН элемент",       f"{_MOD_KEY}+Shift+P"),
     ("Трансформация",     f"{_MOD_KEY}+Shift+T"),
-    ("Манипулятор Mach3",      f"{_MOD_KEY}+Shift+M"),
+    ("Манипулятор PiBot",      f"{_MOD_KEY}+Shift+M"),
     ("Перезапуск",        f"{_MOD_KEY}+Shift+X"),
     ("Горячие клавиши",   "?"),
     ("", ""),
     ("Джог X−/X+",        "← / →"),
-    ("Джог Y+/Y−",        "↑ / ↓"),
-    ("Джог Z+/Z−",        "PgUp / PgDn"),
+    ("Стоп PiBot", "Esc"),
+    ("Джог Z+/Z−",        "↑ / ↓"),
+    ("Джог Y+/Y−",        "PgUp / PgDn"),
     ("Джог A−/A+",        "Home / End"),
 ]
 JPEG_Q = 80
@@ -58,6 +63,7 @@ CAM_SCAN_RANGE = 10
 
 
 def _scan_cameras() -> list[tuple[int, int, int]]:
+    """Перечисляет доступные камеры и размеры кадров."""
     found: list[tuple[int, int, int]] = []
     for i in range(CAM_SCAN_RANGE):
         cap = cv2.VideoCapture(i)
@@ -72,6 +78,11 @@ def _scan_cameras() -> list[tuple[int, int, int]]:
 
 
 def _probe_video(path: str) -> dict | None:
+    """Читает размеры, частоту и длительность файла.
+
+    Args:
+        path: Путь к записи.
+    """
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         cap.release()
@@ -86,8 +97,10 @@ def _probe_video(path: str) -> dict | None:
 
 
 class _StreamEngine:
+    """Чтение, обработка и кодирование кадров для Flet."""
 
     def __init__(self) -> None:
+        """Инициализирует состояние потока без доступа к камере."""
         self._source = None
         self._neural: NeuralManager | None = None
         self._running = False
@@ -103,9 +116,14 @@ class _StreamEngine:
         self.pin_tid: int | None = None
         self.transform_angles: list[float] = [0.0, 0.0, 0.0]
         self.transform_before_neural: bool = True
-        self.mach3 = Mach3Bridge()
+
 
     def start(self, config) -> None:
+        """Открывает источник и запускает выбранные этапы зрения.
+
+        Args:
+            config: Настройки запуска.
+        """
         self._stop_internal()
         log.info("Engine: creating source type=%s", config.source.type)
         self._source = VideoSourceFactory.from_config(config)
@@ -131,10 +149,13 @@ class _StreamEngine:
         log.info("Engine: started")
 
     def stop(self) -> None:
+        """Завершает текущий видеопоток."""
         self._stop_internal()
 
     def _stop_internal(self) -> None:
+        """Освобождает источник и пул обработки кадров."""
         self._running = False
+        self.last_shared = {}
         src = self._source
         self._source = None
         neural = self._neural
@@ -152,13 +173,16 @@ class _StreamEngine:
 
     @property
     def running(self) -> bool:
+        """Проверяет активность видеопотока."""
         return self._running
 
     @property
     def fps(self) -> float:
+        """Возвращает сглаженную частоту обработки кадров."""
         return self._fps
 
     def metrics_snapshot(self) -> dict:
+        """Возвращает метрики активного потока или пустую сводку."""
         if self._neural is None:
             return {"total_frames": 0, "dropped_frames": 0,
                     "pipeline_fps": 0.0, "avg_total_ms": 0.0, "mods": []}
@@ -176,6 +200,11 @@ class _StreamEngine:
         return False
 
     def read_and_encode(self) -> str | None:
+        """Обрабатывает кадр и возвращает JPEG в Base64.
+
+        Returns:
+            Строка Base64 или None при завершении потока.
+        """
         if not self._running or self._source is None:
             return None
         src = self._source
@@ -183,6 +212,7 @@ class _StreamEngine:
         if src is None:
             return None
 
+        captured_at = time.monotonic()
         t0 = time.perf_counter()
         try:
             result = src.read()
@@ -226,7 +256,9 @@ class _StreamEngine:
         if self._has_transform() and not self.transform_before_neural:
             frame = self._apply_transform(frame)
 
-        self.last_shared = dict(ctx.shared)
+        if self._source is not src or not self._running:
+            return None
+        self.last_shared = dict(ctx.shared, captured_at=captured_at)
         self.last_frame_h, self.last_frame_w = frame.shape[:2]
 
         ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_Q])
@@ -242,10 +274,16 @@ class _StreamEngine:
         return b64
 
     def _has_transform(self) -> bool:
+        """Проверяет наличие поворота или наклона."""
         a = self.transform_angles
         return a[0] != 0.0 or a[1] != 0.0 or a[2] != 0.0
 
     def _apply_transform(self, frame: np.ndarray) -> np.ndarray:
+        """Применяет поворот и перспективный наклон к изображению.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+        """
         h, w = frame.shape[:2]
         cx, cy = w / 2.0, h / 2.0
         ax, ay, az = self.transform_angles
@@ -278,6 +316,11 @@ class _StreamEngine:
 
 
 async def main(page: ft.Page) -> None:
+    """Строит рабочее окно Flet и связывает обработчики.
+
+    Args:
+        page: Страница сеанса Flet.
+    """
     log.info("=== Flet main() ===")
     page.title = TITLE
     _raw_boot = {}
@@ -305,7 +348,7 @@ async def main(page: ft.Page) -> None:
     available_mods = NeuralManager.list_available()
     ev_loop = asyncio.get_event_loop()
 
-    saved_snapshot: dict = _ui_snapshot_from_config(config, available_mods)
+    saved_snapshot: dict = _ui_snapshot_from_config(config)
     running_snapshot: dict | None = None
     _paused: bool = False
 
@@ -322,9 +365,10 @@ async def main(page: ft.Page) -> None:
         on_select=lambda e: _on_any_change(),
     )
 
-    cam_scan_status = ft.Text("", size=11, color=ft.Colors.WHITE38)
+    cam_scan_status = ft.Text("", size=11, color=ft.Colors.WHITE_38)
 
     async def on_scan_cameras(e) -> None:
+        """Обновляет список камер без блокировки интерфейса."""
         cam_scan_status.value = "Сканирование..."
         cam_scan_status.color = ft.Colors.YELLOW_300
         scan_btn.disabled = True
@@ -348,6 +392,7 @@ async def main(page: ft.Page) -> None:
     _preview_running = False
 
     async def on_cam_preview(e) -> None:
+        """Показывает предпросмотр выбранной камеры."""
         nonlocal _preview_running
         if not cam_dd.value:
             return
@@ -368,6 +413,7 @@ async def main(page: ft.Page) -> None:
         )
 
         def on_close(_) -> None:
+            """Завершает цикл предпросмотра."""
             nonlocal _preview_running
             _preview_running = False
 
@@ -381,6 +427,7 @@ async def main(page: ft.Page) -> None:
         page.update()
 
         def _read_cam_frame() -> str | None:
+            """Кодирует кадр предпросмотра в JPEG."""
             ok, frame = cap.read()
             if not ok or frame is None:
                 return None
@@ -421,9 +468,14 @@ async def main(page: ft.Page) -> None:
 
     # ── file panel ────────────────────────────────────────────────
 
-    file_info_text = ft.Text("", size=11, color=ft.Colors.WHITE38)
+    file_info_text = ft.Text("", size=11, color=ft.Colors.WHITE_38)
 
     async def _update_file_info(path: str) -> None:
+        """Показывает метаданные выбранной записи.
+
+        Args:
+            path: Путь к записи.
+        """
         info = await ev_loop.run_in_executor(None, _probe_video, path)
         if info:
             file_info_text.value = (
@@ -441,6 +493,7 @@ async def main(page: ft.Page) -> None:
     )
 
     async def on_browse(e) -> None:
+        """Открывает диалог выбора видеозаписи."""
         result = await file_picker.pick_files(
             dialog_title="Выберите видеофайл",
             file_type=ft.FilePickerFileType.VIDEO, allow_multiple=False,
@@ -470,6 +523,7 @@ async def main(page: ft.Page) -> None:
     # ── source toggle ─────────────────────────────────────────────
 
     def on_source_switch(e) -> None:
+        """Переключает панели камеры и файла."""
         is_cam = "camera" in source_toggle.selected
         cam_panel.visible = is_cam
         file_panel.visible = not is_cam
@@ -521,7 +575,7 @@ async def main(page: ft.Page) -> None:
         },
         "__particle_centers_movement": {
             "title": "Движение / Манипулятор",
-            "desc": "Визуализация позиции вакуумной трубки и данные для управления манипулятором Mach3",
+            "desc": "Визуализация позиции вакуумной трубки и данные для управления манипулятором PiBot",
             "deps": ["__particle_centers", "__particle_centers_nearest"],
             "required": False,
         },
@@ -537,9 +591,9 @@ async def main(page: ft.Page) -> None:
 
     # ── status bar ────────────────────────────────────────────────
 
-    status_fps = ft.Text("FPS: --", size=12, color=ft.Colors.WHITE70)
-    status_source = ft.Text("Источник: --", size=12, color=ft.Colors.WHITE70)
-    status_mods = ft.Text("Моды: --", size=12, color=ft.Colors.WHITE70)
+    status_fps = ft.Text("FPS: --", size=12, color=ft.Colors.WHITE_70)
+    status_source = ft.Text("Источник: --", size=12, color=ft.Colors.WHITE_70)
+    status_mods = ft.Text("Моды: --", size=12, color=ft.Colors.WHITE_70)
     status_state = ft.Text("Остановлен", size=12, color=ft.Colors.ORANGE_300)
 
     # ── video area ────────────────────────────────────────────────
@@ -551,11 +605,11 @@ async def main(page: ft.Page) -> None:
     video_placeholder = ft.Container(
         content=ft.Column(
             controls=[
-                ft.Icon(ft.Icons.VIDEOCAM_OFF, size=64, color=ft.Colors.WHITE24),
+                ft.Icon(ft.Icons.VIDEOCAM_OFF, size=64, color=ft.Colors.WHITE_24),
                 ft.Text("Нажмите «Старт» для запуска видеопотока",
-                         size=16, color=ft.Colors.WHITE38, text_align=ft.TextAlign.CENTER),
+                         size=16, color=ft.Colors.WHITE_38, text_align=ft.TextAlign.CENTER),
                 ft.Text("Источник видео настраивается в ⚙ Настройки",
-                         size=12, color=ft.Colors.WHITE24, text_align=ft.TextAlign.CENTER),
+                         size=12, color=ft.Colors.WHITE_24, text_align=ft.TextAlign.CENTER),
             ],
             alignment=ft.MainAxisAlignment.CENTER,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12,
@@ -568,31 +622,34 @@ async def main(page: ft.Page) -> None:
     video_frame = ft.Container(
         content=video_image,
         border_radius=10,
-        border=ft.Border.all(1, ft.Colors.WHITE10),
+        border=ft.Border.all(1, ft.Colors.WHITE_10),
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS, expand=True,
         bgcolor=ft.Colors.with_opacity(0.15, ft.Colors.WHITE), visible=False,
     )
 
     _scale_text = ft.Text(
-        "100%", size=11, color=ft.Colors.WHITE54,
+        "100%", size=11, color=ft.Colors.WHITE_54,
         text_align=ft.TextAlign.CENTER,
     )
 
     def _on_scale_click(e) -> None:
+        """Возвращает масштаб просмотра к 100 %."""
         nonlocal _vid_scale
         _vid_scale = 1.0
         _apply_video_scale()
         page.update()
 
     def _on_scale_double_click(e) -> None:
+        """Открывает ввод масштаба в процентах."""
         field = ft.TextField(
             value=str(int(_vid_scale * 100)), width=80, text_size=13,
             dense=True, autofocus=True, text_align=ft.TextAlign.CENTER,
-            suffix=ft.Text("%", size=12, color=ft.Colors.WHITE38),
+            suffix=ft.Text("%", size=12, color=ft.Colors.WHITE_38),
             keyboard_type=ft.KeyboardType.NUMBER,
         )
 
         def _apply(_) -> None:
+            """Ограничивает введённый масштаб диапазоном 20–400 %."""
             nonlocal _vid_scale
             try:
                 val = int(field.value.replace("%", "").strip())
@@ -635,13 +692,14 @@ async def main(page: ft.Page) -> None:
     )
 
     def _apply_video_scale() -> None:
+        """Изменяет размер отображаемого видео без пересчёта координат."""
         pct = int(round(_vid_scale * 100))
         _scale_text.value = f"{pct}%"
         if _vid_scale == 1.0:
             video_frame.expand = True
             video_frame.width = None
             video_frame.height = None
-            _scale_text.color = ft.Colors.WHITE38
+            _scale_text.color = ft.Colors.WHITE_38
         else:
             src_w = engine.last_frame_w if engine.last_frame_w else 640
             src_h = engine.last_frame_h if engine.last_frame_h else 480
@@ -652,6 +710,7 @@ async def main(page: ft.Page) -> None:
         _save_scale_to_config()
 
     def _video_res_key() -> str:
+        """Формирует ключ настроек по разрешению кадра."""
         w = engine.last_frame_w
         h = engine.last_frame_h
         return f"{w}x{h}" if w and h else ""
@@ -659,6 +718,7 @@ async def main(page: ft.Page) -> None:
     _last_saved_scale: float = 1.0
 
     def _save_scale_to_config() -> None:
+        """Сохраняет масштаб текущего разрешения."""
         nonlocal _last_saved_scale
         key = _video_res_key()
         if not key:
@@ -679,6 +739,7 @@ async def main(page: ft.Page) -> None:
             pass
 
     def _load_scale_from_config() -> None:
+        """Восстанавливает масштаб для текущего разрешения."""
         nonlocal _vid_scale
         key = _video_res_key()
         if not key:
@@ -692,6 +753,7 @@ async def main(page: ft.Page) -> None:
             pass
 
     def _on_video_scroll(e) -> None:
+        """Меняет масштаб по прокрутке."""
         nonlocal _vid_scale
         dy = e.scroll_delta.y if hasattr(e, "scroll_delta") else 0
         if dy < 0:
@@ -708,18 +770,21 @@ async def main(page: ft.Page) -> None:
     )
 
     def _zoom_in(e=None) -> None:
+        """Увеличивает изображение на один шаг."""
         nonlocal _vid_scale
         _vid_scale = min(4.0, round(_vid_scale + 0.25, 2))
         _apply_video_scale()
         page.update()
 
     def _zoom_out(e=None) -> None:
+        """Уменьшает изображение на один шаг."""
         nonlocal _vid_scale
         _vid_scale = max(0.2, round(_vid_scale - 0.25, 2))
         _apply_video_scale()
         page.update()
 
     def _reset_video_size(e=None) -> None:
+        """Восстанавливает исходные размеры области видео."""
         nonlocal _vid_scale
         _vid_scale = 1.0
         _apply_video_scale()
@@ -727,19 +792,19 @@ async def main(page: ft.Page) -> None:
 
     zoom_out_btn = ft.IconButton(
         icon=ft.Icons.REMOVE, tooltip="Уменьшить",
-        icon_color=ft.Colors.WHITE54, icon_size=16,
+        icon_color=ft.Colors.WHITE_54, icon_size=16,
         style=ft.ButtonStyle(padding=ft.Padding.all(4)),
         on_click=_zoom_out, visible=False,
     )
     zoom_in_btn = ft.IconButton(
         icon=ft.Icons.ADD, tooltip="Увеличить",
-        icon_color=ft.Colors.WHITE54, icon_size=16,
+        icon_color=ft.Colors.WHITE_54, icon_size=16,
         style=ft.ButtonStyle(padding=ft.Padding.all(4)),
         on_click=_zoom_in, visible=False,
     )
     reset_size_btn = ft.IconButton(
         icon=ft.Icons.FIT_SCREEN, tooltip="Сбросить масштаб (100%)",
-        icon_color=ft.Colors.WHITE38, icon_size=16,
+        icon_color=ft.Colors.WHITE_38, icon_size=16,
         style=ft.ButtonStyle(padding=ft.Padding.all(4)),
         on_click=_reset_video_size, visible=False,
     )
@@ -761,6 +826,7 @@ async def main(page: ft.Page) -> None:
     # ── video toolbar (pause / capture) ───────────────────────────
 
     def on_pause(e) -> None:
+        """Приостанавливает или возобновляет отображение кадров."""
         nonlocal _paused
         _paused = not _paused
         if _paused:
@@ -784,16 +850,24 @@ async def main(page: ft.Page) -> None:
     # ── capture dialog ───────────────────────────────────────────
 
     def _build_data_row(icon: str, label: str, value: str) -> ft.Row:
+        """Собирает строку параметров снимка.
+
+        Args:
+            icon: Значок элемента.
+            label: Отображаемая подпись.
+            value: Исходное значение.
+        """
         return ft.Row(
             controls=[
                 ft.Icon(icon, size=16, color=ft.Colors.BLUE_200),
-                ft.Text(label, size=12, color=ft.Colors.WHITE54, width=100),
+                ft.Text(label, size=12, color=ft.Colors.WHITE_54, width=100),
                 ft.Text(value, size=12, color=ft.Colors.WHITE, selectable=True),
             ],
             spacing=8,
         )
 
     def on_capture(e) -> None:
+        """Открывает снимок кадра с данными о цели и лупой."""
         nonlocal _paused
         _paused = True
         pause_btn.icon = ft.Icons.PLAY_ARROW
@@ -818,6 +892,11 @@ async def main(page: ft.Page) -> None:
         _THROTTLE_PX = 4
 
         def _build_lens_mask(d: int) -> np.ndarray:
+            """Строит круговую маску лупы.
+
+            Args:
+                d: Диаметр лупы в пикселях.
+            """
             m = np.zeros((d, d), dtype=np.uint8)
             cv2.circle(m, (d // 2, d // 2), d // 2, 255, -1)
             return m
@@ -858,6 +937,11 @@ async def main(page: ft.Page) -> None:
         )
 
         def _resize_lens(d: int) -> None:
+            """Обновляет диаметр и маску лупы.
+
+            Args:
+                d: Диаметр лупы в пикселях.
+            """
             _lens_d[0] = d
             _lens_mask_arr[0] = _build_lens_mask(d)
             lens_img.width = d
@@ -868,6 +952,13 @@ async def main(page: ft.Page) -> None:
             lens_ring.border_radius = d // 2
 
         def _render_lens(lx: float, ly: float, force: bool = False) -> None:
+            """Вырезает и увеличивает область под указателем.
+
+            Args:
+                lx: Горизонтальная координата указателя.
+                ly: Вертикальная координата указателя.
+                force: Принудительно обновить изображение.
+            """
             if src_img is None:
                 return
             ix, iy = int(lx), int(ly)
@@ -905,10 +996,12 @@ async def main(page: ft.Page) -> None:
             crosshair.visible = True
 
         def on_hover(e) -> None:
+            """Переносит лупу к указателю."""
             _render_lens(e.local_position.x, e.local_position.y)
             page.update()
 
         def on_exit(e) -> None:
+            """Скрывает лупу при выходе за границы кадра."""
             lens_ring.visible = False
             lens_img.visible = False
             crosshair.visible = False
@@ -927,15 +1020,16 @@ async def main(page: ft.Page) -> None:
             content=gesture,
             width=IMG_W, height=IMG_H,
             border_radius=8,
-            border=ft.Border.all(1, ft.Colors.WHITE10),
+            border=ft.Border.all(1, ft.Colors.WHITE_10),
             bgcolor=ft.Colors.BLACK,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
 
-        size_val = ft.Text(f"{_lens_d[0]} px", size=11, color=ft.Colors.WHITE54, width=48)
-        zoom_val = ft.Text(f"{_mag_power[0]:.1f}×", size=11, color=ft.Colors.WHITE54, width=36)
+        size_val = ft.Text(f"{_lens_d[0]} px", size=11, color=ft.Colors.WHITE_54, width=48)
+        zoom_val = ft.Text(f"{_mag_power[0]:.1f}×", size=11, color=ft.Colors.WHITE_54, width=36)
 
         def _on_size(e) -> None:
+            """Меняет диаметр лупы по ползунку."""
             d = int(e.control.value)
             _resize_lens(d)
             size_val.value = f"{d} px"
@@ -943,6 +1037,7 @@ async def main(page: ft.Page) -> None:
             page.update()
 
         def _on_zoom(e) -> None:
+            """Меняет кратность увеличения лупы."""
             _mag_power[0] = round(e.control.value, 1)
             zoom_val.value = f"{_mag_power[0]:.1f}×"
             _last_lens_cell[0] = -1
@@ -951,14 +1046,14 @@ async def main(page: ft.Page) -> None:
         lens_controls = ft.Container(
             content=ft.Row(
                 controls=[
-                    ft.Icon(ft.Icons.CIRCLE_OUTLINED, size=14, color=ft.Colors.WHITE38),
-                    ft.Text("Размер", size=11, color=ft.Colors.WHITE54, width=48),
+                    ft.Icon(ft.Icons.CIRCLE_OUTLINED, size=14, color=ft.Colors.WHITE_38),
+                    ft.Text("Размер", size=11, color=ft.Colors.WHITE_54, width=48),
                     ft.Slider(min=80, max=280, value=_lens_d[0], divisions=20,
                               on_change=_on_size, expand=True),
                     size_val,
-                    ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
-                    ft.Icon(ft.Icons.ZOOM_IN, size=14, color=ft.Colors.WHITE38),
-                    ft.Text("Оптика", size=11, color=ft.Colors.WHITE54, width=48),
+                    ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
+                    ft.Icon(ft.Icons.ZOOM_IN, size=14, color=ft.Colors.WHITE_38),
+                    ft.Text("Оптика", size=11, color=ft.Colors.WHITE_54, width=48),
                     ft.Slider(min=1.5, max=8.0, value=_mag_power[0], divisions=13,
                               on_change=_on_zoom, expand=True),
                     zoom_val,
@@ -969,7 +1064,7 @@ async def main(page: ft.Page) -> None:
             padding=ft.Padding.symmetric(horizontal=8, vertical=2),
             border_radius=6,
             bgcolor=ft.Colors.with_opacity(0.04, ft.Colors.WHITE),
-            border=ft.Border.all(1, ft.Colors.WHITE10),
+            border=ft.Border.all(1, ft.Colors.WHITE_10),
         )
 
         if nearest:
@@ -993,10 +1088,11 @@ async def main(page: ft.Page) -> None:
         else:
             data_rows = ft.Text(
                 "Данные отсутствуют — мод particle_centers_nearest не активен",
-                size=12, color=ft.Colors.WHITE38, italic=True,
+                size=12, color=ft.Colors.WHITE_38, italic=True,
             )
 
         def _close_capture(_) -> None:
+            """Закрывает снимок и возвращает показ видео."""
             nonlocal _paused
             _paused = False
             pause_btn.icon = ft.Icons.PAUSE
@@ -1012,13 +1108,13 @@ async def main(page: ft.Page) -> None:
                     ft.Icon(ft.Icons.ANALYTICS, size=18, color=ft.Colors.BLUE_200),
                     ft.Text("Данные ближайшего элемента", size=14, weight=ft.FontWeight.BOLD),
                 ], spacing=8),
-                ft.Divider(height=6, color=ft.Colors.WHITE10),
+                ft.Divider(height=6, color=ft.Colors.WHITE_10),
                 data_rows,
             ], spacing=4),
             padding=ft.Padding.all(12),
             border_radius=8,
             bgcolor=ft.Colors.with_opacity(0.04, ft.Colors.WHITE),
-            border=ft.Border.all(1, ft.Colors.WHITE10),
+            border=ft.Border.all(1, ft.Colors.WHITE_10),
         )
 
         dlg_content = ft.Column(
@@ -1041,16 +1137,17 @@ async def main(page: ft.Page) -> None:
 
     capture_btn = ft.IconButton(
         icon=ft.Icons.CAMERA_ALT, tooltip="Захват",
-        icon_color=ft.Colors.WHITE70, icon_size=28, visible=False,
+        icon_color=ft.Colors.WHITE_70, icon_size=28, visible=False,
         on_click=on_capture,
     )
 
     # ── pin button ─────────────────────────────────────────────────
 
     def on_pin(e) -> None:
+        """Закрепляет ближайший трек или снимает закрепление."""
         if engine.pin_tid is not None:
             engine.pin_tid = None
-            pin_btn.icon_color = ft.Colors.WHITE70
+            pin_btn.icon_color = ft.Colors.WHITE_70
             pin_btn.tooltip = "Закрепить элемент (ПИН)"
         else:
             nearest = engine.last_shared.get("particle_nearest")
@@ -1062,27 +1159,30 @@ async def main(page: ft.Page) -> None:
 
     pin_btn = ft.IconButton(
         icon=ft.Icons.PUSH_PIN, tooltip="Закрепить элемент (ПИН)",
-        icon_color=ft.Colors.WHITE70, icon_size=28, visible=False,
+        icon_color=ft.Colors.WHITE_70, icon_size=28, visible=False,
         on_click=on_pin,
     )
 
     # ── transform controller ──────────────────────────────────────
 
-    slider_x_val = ft.Text("0°", size=11, color=ft.Colors.WHITE54, width=36)
-    slider_y_val = ft.Text("0°", size=11, color=ft.Colors.WHITE54, width=36)
-    slider_z_val = ft.Text("0°", size=11, color=ft.Colors.WHITE54, width=36)
+    slider_x_val = ft.Text("0°", size=11, color=ft.Colors.WHITE_54, width=36)
+    slider_y_val = ft.Text("0°", size=11, color=ft.Colors.WHITE_54, width=36)
+    slider_z_val = ft.Text("0°", size=11, color=ft.Colors.WHITE_54, width=36)
 
     def _on_slider_x(e) -> None:
+        """Обновляет наклон изображения по X."""
         engine.transform_angles[0] = round(e.control.value, 1)
         slider_x_val.value = f"{e.control.value:.0f}°"
         page.update()
 
     def _on_slider_y(e) -> None:
+        """Обновляет наклон изображения по Y."""
         engine.transform_angles[1] = round(e.control.value, 1)
         slider_y_val.value = f"{e.control.value:.0f}°"
         page.update()
 
     def _on_slider_z(e) -> None:
+        """Меняет угол поворота кадра в плоскости."""
         engine.transform_angles[2] = round(e.control.value, 1)
         slider_z_val.value = f"{e.control.value:.0f}°"
         page.update()
@@ -1101,6 +1201,7 @@ async def main(page: ft.Page) -> None:
     )
 
     def _reset_transform(e) -> None:
+        """Сбрасывает три угла преобразования."""
         engine.transform_angles[:] = [0.0, 0.0, 0.0]
         slider_x.value = 0
         slider_y.value = 0
@@ -1111,9 +1212,16 @@ async def main(page: ft.Page) -> None:
         page.update()
 
     def _make_axis_row(label: str, slider, val_text) -> ft.Row:
+        """Создаёт строку управления углом.
+
+        Args:
+            label: Отображаемая подпись.
+            slider: Ползунок угла.
+            val_text: Поле текущего угла.
+        """
         return ft.Row(
             controls=[
-                ft.Text(label, size=11, color=ft.Colors.WHITE54, width=16),
+                ft.Text(label, size=11, color=ft.Colors.WHITE_54, width=16),
                 slider,
                 val_text,
             ],
@@ -1128,7 +1236,7 @@ async def main(page: ft.Page) -> None:
                 ft.Text("Трансформация кадра", size=12, weight=ft.FontWeight.W_600),
                 ft.Container(expand=True),
                 ft.IconButton(icon=ft.Icons.RESTART_ALT, tooltip="Сброс",
-                              icon_size=18, icon_color=ft.Colors.WHITE38,
+                              icon_size=18, icon_color=ft.Colors.WHITE_38,
                               on_click=_reset_transform),
             ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             _make_axis_row("X", slider_x, slider_x_val),
@@ -1139,23 +1247,24 @@ async def main(page: ft.Page) -> None:
         padding=ft.Padding.symmetric(horizontal=12, vertical=8),
         border_radius=8,
         bgcolor=ft.Colors.with_opacity(0.6, ft.Colors.BLACK),
-        border=ft.Border.all(1, ft.Colors.WHITE10),
+        border=ft.Border.all(1, ft.Colors.WHITE_10),
         visible=False,
     )
 
     def on_toggle_transform(e) -> None:
+        """Показывает или скрывает коррекцию изображения."""
         transform_panel.visible = not transform_panel.visible
         if transform_panel.visible:
             transform_btn_wrap.bgcolor = ft.Colors.with_opacity(0.25, ft.Colors.BLUE_200)
             transform_btn.icon_color = ft.Colors.BLUE_200
         else:
             transform_btn_wrap.bgcolor = ft.Colors.TRANSPARENT
-            transform_btn.icon_color = ft.Colors.WHITE70
+            transform_btn.icon_color = ft.Colors.WHITE_70
         page.update()
 
     transform_btn = ft.IconButton(
         icon=ft.Icons.THREED_ROTATION, tooltip="Трансформация кадра",
-        icon_color=ft.Colors.WHITE70, icon_size=28, visible=False,
+        icon_color=ft.Colors.WHITE_70, icon_size=28, visible=False,
         on_click=on_toggle_transform,
     )
 
@@ -1166,36 +1275,13 @@ async def main(page: ft.Page) -> None:
         padding=ft.Padding.all(0),
     )
 
-    # ── machine / Mach3 control panel ─────────────────────────────
-
-    _mach3_cfg = _raw_boot.get("movement", {})
-    engine.mach3.configure(
-        _mach3_cfg.get("mach3_ip", "192.168.1.125"),
-        int(_mach3_cfg.get("mach3_port", 5555)),
-    )
-
-    def _apply_colba_from_cfg() -> None:
-        cb = _mach3_cfg.get("colba", {}) or {}
-        engine.mach3.set_colba(
-            float(cb.get("x", 12.0)),
-            float(cb.get("y", 48.0)),
-            float(cb.get("r", 40.0)),
-            float(cb.get("h", 10.0)),
-        )
-
-    def _apply_grid_from_cfg() -> None:
-        gr = _mach3_cfg.get("grid", {}) or {}
-        engine.mach3.set_grid(
-            int(gr.get("rows", 5)),
-            int(gr.get("cols", 5)),
-            float(gr.get("row_spacing", 2.0)),
-            float(gr.get("col_spacing", 2.0)),
-        )
-
-    _apply_colba_from_cfg()
-    _apply_grid_from_cfg()
-
-    _mach_connected = [False]
+    # PiBot — X/Z образуют плоскость стола, Y управляет захватом.
+    motion = Motion(_raw_boot["movement"])
+    cancelled = Event()
+    busy = False
+    last_motion = 0.0
+    mode_label = ft.Text("Симулятор" if motion.simulate else "PiBot · USB", size=12)
+    unlock = ft.Checkbox(label="Разрешаю $X", visible=not motion.simulate, value=False)
     _jog_step = [1.0]
 
     _JOG_STEPS = [0.01, 0.1, 1.0, 10.0]
@@ -1203,14 +1289,19 @@ async def main(page: ft.Page) -> None:
     mach_appbar_icon = ft.Icon(ft.Icons.CIRCLE, size=10, color=ft.Colors.RED_400,
                                tooltip="Манипулятор: отключён")
 
-    mach_dro_x = ft.Text("X: --", size=12, color=ft.Colors.WHITE70, selectable=True, width=100)
-    mach_dro_y = ft.Text("Y: --", size=12, color=ft.Colors.WHITE70, selectable=True, width=100)
-    mach_dro_z = ft.Text("Z: --", size=12, color=ft.Colors.WHITE70, selectable=True, width=100)
-    mach_dro_a = ft.Text("A: --", size=12, color=ft.Colors.WHITE70, selectable=True, width=100)
+    mach_dro_x = ft.Text("X: --", size=12, color=ft.Colors.WHITE_70, selectable=True, width=100)
+    mach_dro_y = ft.Text("Y: --", size=12, color=ft.Colors.WHITE_70, selectable=True, width=100)
+    mach_dro_z = ft.Text("Z: --", size=12, color=ft.Colors.WHITE_70, selectable=True, width=100)
+    mach_dro_a = ft.Text("A: --", size=12, color=ft.Colors.WHITE_70, selectable=True, width=100)
 
-    mach_log_text = ft.Text("", size=11, color=ft.Colors.WHITE38, max_lines=2)
+    mach_log_text = ft.Text("", size=11, color=ft.Colors.WHITE_38, max_lines=2)
 
     def _update_dro_display(pos: dict | None) -> None:
+        """Обновляет показания четырёх осей или очищает их.
+
+        Args:
+            pos: Снимок MPos или None при отключении.
+        """
         if pos is None:
             mach_dro_x.value = "X: --"
             mach_dro_y.value = "Y: --"
@@ -1223,7 +1314,11 @@ async def main(page: ft.Page) -> None:
             mach_dro_a.value = f"A: {pos['a']:.3f}"
 
     def _set_mach_status(state: str) -> None:
-        _mach_connected[0] = (state == "ok")
+        """Отображает состояние подключения к контроллеру.
+
+        Args:
+            state: Состояние подключения.
+        """
         if state == "ok":
             mach_appbar_icon.color = ft.Colors.GREEN_400
             mach_appbar_icon.tooltip = "Манипулятор: подключён"
@@ -1232,109 +1327,118 @@ async def main(page: ft.Page) -> None:
             mach_appbar_icon.tooltip = "Манипулятор: подключение..."
         elif state == "warn":
             mach_appbar_icon.color = ft.Colors.ORANGE_400
-            mach_appbar_icon.tooltip = "Манипулятор: ошибка приёмов"
+            mach_appbar_icon.tooltip = "Манипулятор: остановлен"
         else:
             mach_appbar_icon.color = ft.Colors.RED_400
             mach_appbar_icon.tooltip = "Манипулятор: отключён"
 
-    async def _mach_auto_connect() -> None:
-        _set_mach_status("busy")
-        mach_log_text.value = "Автоподключение..."
+    async def _operate(fn, *args, message="Готово", **kwargs):
+        """Выполняет одну операцию вне потока Flet и обновляет показания.
+
+        Args:
+            fn: Вызываемая функция.
+            message: Сообщение при успешном завершении.
+            args: Позиционные аргументы вызова.
+            kwargs: Именованные аргументы вызова.
+        """
+        nonlocal busy, last_motion
+        if busy:
+            return
+        busy = True
+        mach_log_text.value = "Выполняется…"
         mach_log_text.color = ft.Colors.YELLOW_300
         page.update()
-        ok = await ev_loop.run_in_executor(None, engine.mach3.connect)
-        if ok:
-            _set_mach_status("ok")
-            _update_dro_display(engine.mach3.position)
+        try:
+            result = await asyncio.to_thread(fn, *args, **kwargs)
+            if motion.session_open and not motion.connected:
+                raise RuntimeError("Стоп или авария. Проверьте станок и вакуум")
+            mach_log_text.value = result if isinstance(result, str) else message
+            mach_log_text.color = ft.Colors.GREEN_300
+        except Exception as exc:
+            mach_log_text.value = str(exc)
+            mach_log_text.color = ft.Colors.RED_300
+        finally:
+            busy = False
+            last_motion = time.monotonic()
+            _set_mach_status("ok" if motion.connected else "warn" if motion.session_open else "off")
+            _update_dro_display(motion.position if motion.connected else None)
             _refresh_workzone_local()
-            mach_log_text.value = "Подключено, обнуление..."
-            mach_log_text.color = ft.Colors.WHITE38
+            _update_grid_display()
+            _cycle_progress()
             page.update()
-            try:
-                await ev_loop.run_in_executor(None, engine.mach3.send_named_command, "allzero")
-                pos = await ev_loop.run_in_executor(None, engine.mach3.get_position)
-                _update_dro_display(pos)
-                _refresh_workzone_local()
-                mach_log_text.value = "Готов к работе"
-                mach_log_text.color = ft.Colors.GREEN_300
-            except Exception:
-                _set_mach_status("warn")
-                mach_log_text.value = "Подключён, но обнуление не удалось"
-                mach_log_text.color = ft.Colors.ORANGE_300
-        else:
-            _set_mach_status("off")
-            _update_dro_display(None)
-            ip = _mach3_cfg.get("mach3_ip", "?")
-            port = _mach3_cfg.get("mach3_port", "?")
-            mach_log_text.value = f"Не удалось подключиться к {ip}:{port} — работаем без манипулятора"
-            mach_log_text.color = ft.Colors.ORANGE_300
-            try:
-                snack = ft.SnackBar(
-                    ft.Text(
-                        f"Mach3 {ip}:{port} недоступен — продолжаем без манипулятора, камера работает",
-                        color=ft.Colors.WHITE,
-                    ),
-                    bgcolor=ft.Colors.ORANGE_900,
-                    duration=4000,
-                )
-                page.overlay.append(snack)
-                snack.open = True
-            except Exception:
-                pass
-        page.update()
 
-    async def _on_mach_connect(e) -> None:
-        await _mach_auto_connect()
+    async def _on_mach_connect(e):
+        """Подключает выбранный режим с разовым подтверждением разблокировки."""
+        if not busy:
+            _set_mach_status("busy")
+        consent = unlock.value is True
+        unlock.value = False
+        await _operate(motion.connect, allow_unlock=consent,
+                       message="Симулятор подключён" if motion.simulate else "Сверьте MPos и подтвердите позицию")
 
-    async def _on_mach_disconnect(e) -> None:
-        if _cycle_running[0]:
-            _cycle_cancel[0] = True
-        engine.mach3.disconnect()
+    async def _on_mach_disconnect(e):
+        """Прерывает цикл и закрывает канал контроллера."""
+        cancelled.set()
+        try:
+            await asyncio.to_thread(motion.disconnect)
+            mach_log_text.value = "Отключено"
+        except Exception as exc:
+            mach_log_text.value = str(exc)
         _set_mach_status("off")
         _update_dro_display(None)
         _update_workzone_badge(None)
-        mach_log_text.value = "Отключено"
         page.update()
 
-    async def _on_mach_refresh_dro(e) -> None:
-        pos = await ev_loop.run_in_executor(None, engine.mach3.get_position)
-        _update_dro_display(pos)
-        _refresh_workzone_local()
-        page.update()
-
-    async def _mach_jog(axis: str, delta: float) -> None:
-        if not _mach_connected[0]:
-            mach_log_text.value = "Манипулятор не подключён"
-            mach_log_text.color = ft.Colors.RED_300
-            page.update()
-            return
-        feed = int(_mach3_cfg.get("feed_speed", 700))
-        mach_log_text.value = f"{axis.upper()} {delta:+.3f}..."
-        mach_log_text.color = ft.Colors.WHITE38
-        page.update()
+    async def _on_stop(e):
+        """Передаёт запрос торможения вне очереди операций."""
+        cancelled.set()
         try:
-            await ev_loop.run_in_executor(
-                None, engine.mach3.move_relative, axis, delta, feed
-            )
-            pos = engine.mach3.position
-            _update_dro_display(pos)
-            _refresh_workzone_local()
-            mach_log_text.value = f"{axis.upper()} {delta:+.3f} → OK"
-            mach_log_text.color = ft.Colors.GREEN_300
+            await asyncio.to_thread(motion.stop)
+            mach_log_text.value = "Стоп запрошен. Проверьте станок и вакуум"
         except Exception as exc:
-            _set_mach_status("warn")
-            mach_log_text.value = f"Ошибка: {exc}"
-            mach_log_text.color = ft.Colors.RED_300
+            mach_log_text.value = f"Стоп не подтверждён: {exc}"
+        _set_mach_status("warn")
+        mach_log_text.color = ft.Colors.RED_300
         page.update()
 
-    def _jog_handler(axis: str, sign: int):
-        return lambda e: asyncio.ensure_future(_mach_jog(axis, sign * _jog_step[0]))
+    async def _on_mach_refresh_dro(e):
+        """Запрашивает актуальные координаты и обновляет индикатор зоны."""
+        await _operate(motion.get_position)
+
+    async def _confirm_position(e):
+        """Принимает подтверждение исходной позиции от оператора."""
+        await _operate(motion.confirm_position, message="Позиция подтверждена")
+
+    async def _mach_jog(axis, delta):
+        """Выполняет ручной шаг с подачей из профиля.
+
+        Args:
+            axis: Ось X, Y, Z или A.
+            delta: Знаковый шаг в мм или градусах.
+        """
+        await _operate(motion.move_relative, axis, delta, motion.config["feed_speed"])
+
+    def _jog_handler(axis, sign):
+        """Связывает кнопку направления с выбранным размером шага.
+
+        Args:
+            axis: Ось X, Y, Z или A.
+            sign: Направление шага, −1 или +1.
+
+        Returns:
+            Асинхронный обработчик кнопки.
+        """
+        async def jog(e):
+            """Считывает шаг в момент нажатия кнопки."""
+            await _mach_jog(axis, sign * _jog_step[0])
+        return jog
 
     step_label = ft.Text(f"{_jog_step[0]}",
                          size=12, weight=ft.FontWeight.W_600,
                          color=ft.Colors.BLUE_200, text_align=ft.TextAlign.CENTER, width=44)
 
     def _on_step_change(e) -> None:
+        """Переключает величину ручного шага."""
         idx = _JOG_STEPS.index(_jog_step[0]) if _jog_step[0] in _JOG_STEPS else 2
         idx = (idx + 1) % len(_JOG_STEPS)
         _jog_step[0] = _JOG_STEPS[idx]
@@ -1344,11 +1448,11 @@ async def main(page: ft.Page) -> None:
     _DPAD = ft.ButtonStyle(padding=ft.Padding.all(0))
     _DPAD_SZ = 36
 
-    dpad_xy = ft.Column(controls=[
+    dpad_xz = ft.Column(controls=[
         ft.Row(controls=[
             ft.Container(width=_DPAD_SZ),
-            ft.IconButton(icon=ft.Icons.ARROW_DROP_UP, tooltip="Y+",
-                          icon_size=22, on_click=_jog_handler("y", 1),
+            ft.IconButton(icon=ft.Icons.ARROW_DROP_UP, tooltip="Z+",
+                          icon_size=22, on_click=_jog_handler("z", 1),
                           style=_DPAD, width=_DPAD_SZ, height=_DPAD_SZ),
             ft.Container(width=_DPAD_SZ),
         ], spacing=0, alignment=ft.MainAxisAlignment.CENTER, tight=True),
@@ -1376,20 +1480,20 @@ async def main(page: ft.Page) -> None:
         ], spacing=0, alignment=ft.MainAxisAlignment.CENTER, tight=True),
         ft.Row(controls=[
             ft.Container(width=_DPAD_SZ),
-            ft.IconButton(icon=ft.Icons.ARROW_DROP_DOWN, tooltip="Y-",
-                          icon_size=22, on_click=_jog_handler("y", -1),
+            ft.IconButton(icon=ft.Icons.ARROW_DROP_DOWN, tooltip="Z-",
+                          icon_size=22, on_click=_jog_handler("z", -1),
                           style=_DPAD, width=_DPAD_SZ, height=_DPAD_SZ),
             ft.Container(width=_DPAD_SZ),
         ], spacing=0, alignment=ft.MainAxisAlignment.CENTER, tight=True),
     ], spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
 
-    dpad_z = ft.Column(controls=[
-        ft.IconButton(icon=ft.Icons.ARROW_DROP_UP, tooltip="Z+",
-                      icon_size=22, on_click=_jog_handler("z", 1),
+    dpad_y = ft.Column(controls=[
+        ft.IconButton(icon=ft.Icons.ARROW_DROP_UP, tooltip="Y+",
+                      icon_size=22, on_click=_jog_handler("y", 1),
                       style=_DPAD, width=_DPAD_SZ, height=_DPAD_SZ),
-        ft.Text("Z", size=11, color=ft.Colors.WHITE38, text_align=ft.TextAlign.CENTER, width=_DPAD_SZ),
-        ft.IconButton(icon=ft.Icons.ARROW_DROP_DOWN, tooltip="Z-",
-                      icon_size=22, on_click=_jog_handler("z", -1),
+        ft.Text("Y", size=11, color=ft.Colors.WHITE_38, text_align=ft.TextAlign.CENTER, width=_DPAD_SZ),
+        ft.IconButton(icon=ft.Icons.ARROW_DROP_DOWN, tooltip="Y-",
+                      icon_size=22, on_click=_jog_handler("y", -1),
                       style=_DPAD, width=_DPAD_SZ, height=_DPAD_SZ),
     ], spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
 
@@ -1397,110 +1501,58 @@ async def main(page: ft.Page) -> None:
         ft.IconButton(icon=ft.Icons.ROTATE_LEFT, tooltip="A-",
                       icon_size=20, on_click=_jog_handler("a", -1),
                       style=_DPAD, width=_DPAD_SZ, height=_DPAD_SZ),
-        ft.Text("A", size=11, color=ft.Colors.WHITE38, text_align=ft.TextAlign.CENTER, width=_DPAD_SZ),
+        ft.Text("A", size=11, color=ft.Colors.WHITE_38, text_align=ft.TextAlign.CENTER, width=_DPAD_SZ),
         ft.IconButton(icon=ft.Icons.ROTATE_RIGHT, tooltip="A+",
                       icon_size=20, on_click=_jog_handler("a", 1),
                       style=_DPAD, width=_DPAD_SZ, height=_DPAD_SZ),
     ], spacing=0, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
 
-    jog_hint = ft.Text("← → ↑ ↓  PgUp/Dn=Z  Home/End=A",
-                        size=10, color=ft.Colors.WHITE24, italic=True)
+    jog_hint = ft.Text("← → ↑ ↓  PgUp/Dn=Y  Home/End=A",
+                        size=10, color=ft.Colors.WHITE_24, italic=True)
 
-    async def _on_named_cmd(cmd_name: str) -> None:
-        if not _mach_connected[0]:
-            mach_log_text.value = "Манипулятор не подключён"
-            mach_log_text.color = ft.Colors.RED_300
+    def _live_frame():
+        """Отбрасывает недопустимые источники для движения по зрению.
+
+        Returns:
+            Контекст наблюдения или пустой словарь.
+        """
+        if not engine.running or _paused:
+            return {}
+        if not motion.simulate and (
+            engine._source_type != "camera"
+            or engine._source_label != str(_raw_boot["source"]["camera"]["index"])
+            or engine._has_transform()
+            or motion.config.get("vision_verified") is not True
+        ):
+            return {}
+        return engine.last_shared
+
+    async def _on_goto_crystal(e):
+        """Проверяет свежесть цели и подводит вакуумную трубку."""
+        target = fresh_target(_live_frame(), last_motion)
+        if target is None:
+            mach_log_text.value = "Нет свежей устойчивой цели в мм"
             page.update()
             return
-        mach_log_text.value = f"Команда: {cmd_name}..."
-        mach_log_text.color = ft.Colors.WHITE38
-        page.update()
-        try:
-            await ev_loop.run_in_executor(None, engine.mach3.send_named_command, cmd_name)
-            pos = await ev_loop.run_in_executor(None, engine.mach3.get_position)
-            _update_dro_display(pos)
-            _refresh_workzone_local()
-            mach_log_text.value = f"{cmd_name} → OK"
-            mach_log_text.color = ft.Colors.GREEN_300
-        except Exception as exc:
-            mach_log_text.value = f"Ошибка: {exc}"
-            mach_log_text.color = ft.Colors.RED_300
-        page.update()
+        await _operate(motion.move_to_crystal, target["x"], target["y"],
+                       motion.config["feed_speed"])
 
-    def _named_cmd_handler(cmd: str):
-        return lambda e: asyncio.ensure_future(_on_named_cmd(cmd))
+    async def _pump_off(e):
+        """Отправляет команду отключения вакуума."""
+        await _operate(motion.set_pump, False, message="Команда отключения вакуума принята")
 
-    async def _on_goto_crystal(e) -> None:
-        if not _mach_connected[0]:
-            mach_log_text.value = "Манипулятор не подключён"
-            mach_log_text.color = ft.Colors.RED_300
-            page.update()
-            return
-
-        mv_data = engine.last_shared.get("particle_movement")
-        if not mv_data:
-            mach_log_text.value = "Нет данных о кристалле"
-            mach_log_text.color = ft.Colors.ORANGE_300
-            page.update()
-            return
-
-        wx = mv_data["crystal_world_x"]
-        wy = mv_data["crystal_world_y"]
-        vox = float(_mach3_cfg.get("vacuum_offset_x", -44.0))
-        voy = float(_mach3_cfg.get("vacuum_offset_y", -6.0))
-        feed = int(_mach3_cfg.get("feed_speed", 700))
-
-        tx = round(wx + vox, 3)
-        ty = round(wy + voy, 3)
-        mach_log_text.value = f"→ Кристалл: ({tx:.2f}, {ty:.2f})..."
-        mach_log_text.color = ft.Colors.WHITE38
-        page.update()
-
-        try:
-            await ev_loop.run_in_executor(
-                None, engine.mach3.move_to_crystal, wx, wy, vox, voy, feed
-            )
-            pos = await ev_loop.run_in_executor(None, engine.mach3.get_position)
-            _update_dro_display(pos)
-            _refresh_workzone_local()
-            mach_log_text.value = f"Кристалл → ({tx:.2f}, {ty:.2f}) OK"
-            mach_log_text.color = ft.Colors.GREEN_300
-        except Exception as exc:
-            mach_log_text.value = f"Ошибка: {exc}"
-            mach_log_text.color = ft.Colors.RED_300
-        page.update()
-
-    _named_cmds = [
-        ("tozero", "Домой", ft.Icons.HOME),
-        ("toworkzone", "В зону", ft.Icons.CENTER_FOCUS_STRONG),
-        ("zerotocamera", "К камере", ft.Icons.CAMERA),
-        ("zerotozond", "К зонду", ft.Icons.GAVEL),
-        ("allzero", "Обнулить", ft.Icons.EXPOSURE_ZERO),
-        ("sendcristal", "Отдать", ft.Icons.OUTBOX),
-    ]
-
-    named_cmd_row = ft.Row(
-        controls=[
-            ft.OutlinedButton(
-                content=ft.Row(controls=[
-                    ft.Icon(ic, size=14), ft.Text(lbl, size=10),
-                ], spacing=4, tight=True),
-                on_click=_named_cmd_handler(cmd),
-                height=30,
-                style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=8, vertical=2)),
-            )
-            for cmd, lbl, ic in _named_cmds
-        ],
-        spacing=4,
-        wrap=True,
-    )
+    action_row = ft.Row([
+        ft.Button("СТОП · Esc", bgcolor=ft.Colors.RED_800, on_click=_on_stop),
+        ft.OutlinedButton("Вакуум выкл.", on_click=_pump_off),
+        ft.OutlinedButton("MPos сверена", visible=not motion.simulate, on_click=_confirm_position),
+    ], wrap=True)
 
     # ── working zone (colba) display ──────────────────────────────
 
     workzone_badge = ft.Container(
         content=ft.Row(controls=[
-            ft.Icon(ft.Icons.CIRCLE, size=8, color=ft.Colors.WHITE38),
-            ft.Text("Зона: --", size=10, color=ft.Colors.WHITE54),
+            ft.Icon(ft.Icons.CIRCLE, size=8, color=ft.Colors.WHITE_38),
+            ft.Text("Зона: --", size=10, color=ft.Colors.WHITE_54),
         ], spacing=4, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         padding=ft.Padding.symmetric(horizontal=6, vertical=2),
         border_radius=4,
@@ -1508,28 +1560,34 @@ async def main(page: ft.Page) -> None:
     )
 
     colba_text = ft.Text(
-        "Колба: --", size=11, color=ft.Colors.WHITE54, selectable=True,
+        "Колба: --", size=11, color=ft.Colors.WHITE_54, selectable=True,
     )
 
     def _update_colba_display() -> None:
-        c = engine.mach3.colba
+        """Выводит центр, высоту и радиус колбы."""
+        c = motion.colba
         if c["x"] is None or c["r"] is None:
             colba_text.value = "Колба: не задана"
             return
         x = c["x"] if c["x"] is not None else 0.0
-        y = c["y"] if c["y"] is not None else 0.0
+        y = c["z"] if c["z"] is not None else 0.0
         r = c["r"] if c["r"] is not None else 0.0
         h = c["h"] if c["h"] is not None else 0.0
         colba_text.value = f"Колба: центр ({x:.1f}, {y:.1f})  r={r:.1f}  h={h:.1f}"
 
     def _update_workzone_badge(in_zone: bool | None) -> None:
+        """Меняет цвет и подпись индикатора рабочей зоны.
+
+        Args:
+            in_zone: Признак нахождения в зоне или None без данных.
+        """
         row = workzone_badge.content
         icon = row.controls[0]
         label = row.controls[1]
         if in_zone is None:
-            icon.color = ft.Colors.WHITE38
+            icon.color = ft.Colors.WHITE_38
             label.value = "Зона: --"
-            label.color = ft.Colors.WHITE54
+            label.color = ft.Colors.WHITE_54
         elif in_zone:
             icon.color = ft.Colors.GREEN_400
             label.value = "В рабочей зоне"
@@ -1543,32 +1601,25 @@ async def main(page: ft.Page) -> None:
     _update_workzone_badge(None)
 
     def _refresh_workzone_local() -> None:
-        if not _mach_connected[0]:
+        """Пересчитывает принадлежность зоне по последнему MPos."""
+        if not motion.connected:
             _update_workzone_badge(None)
             return
-        _update_workzone_badge(engine.mach3.is_in_working_zone_local())
-
-    async def _on_check_workzone(e) -> None:
-        if not _mach_connected[0]:
-            _update_workzone_badge(None)
-            page.update()
-            return
-        in_zone = await ev_loop.run_in_executor(None, engine.mach3.is_in_working_zone)
-        _update_workzone_badge(in_zone)
-        page.update()
+        _update_workzone_badge(motion.is_in_working_zone_local())
 
     # ── grid (crystal matrix) panel ───────────────────────────────
 
-    grid_summary = ft.Text("Сетка: --", size=11, color=ft.Colors.WHITE70)
+    grid_summary = ft.Text("Сетка: --", size=11, color=ft.Colors.WHITE_70)
     grid_pos_text = ft.Text(
-        "Позиция: --", size=11, color=ft.Colors.WHITE54, selectable=True,
+        "Позиция: --", size=11, color=ft.Colors.WHITE_54, selectable=True,
     )
     grid_target_text = ft.Text(
-        "→ X--, Y--", size=11, color=ft.Colors.BLUE_200, selectable=True,
+        "→ X--, Z--", size=11, color=ft.Colors.BLUE_200, selectable=True,
     )
 
     def _update_grid_display() -> None:
-        g = engine.mach3.grid
+        """Показывает размер сетки, ячейку и её координаты."""
+        g = motion.grid
         rows = g["rows"] or 0
         cols = g["cols"] or 0
         rs = g["row_spacing"] or 0.0
@@ -1582,90 +1633,28 @@ async def main(page: ft.Page) -> None:
         suffix = "  •  ✓ пройдена" if finished else ""
         grid_pos_text.value = f"Позиция: ({cr}, {cc}){suffix}"
         try:
-            gx, gy = engine.mach3.grid_coords()
-            grid_target_text.value = f"→ X{gx:.2f}  Y{gy:.2f}"
+            gx, gy = motion.grid_coords()
+            grid_target_text.value = f"→ X{gx:.2f}  Z{gy:.2f}"
         except Exception:
-            grid_target_text.value = "→ X--  Y--"
+            grid_target_text.value = "→ X--  Z--"
 
     _update_grid_display()
 
-    async def _on_grid_next(e) -> None:
-        if engine.mach3.grid["finished"]:
-            mach_log_text.value = "Сетка уже пройдена — сделайте сброс"
-            mach_log_text.color = ft.Colors.ORANGE_300
-            page.update()
-            return
-        ok = await ev_loop.run_in_executor(None, engine.mach3.grid_next)
-        _update_grid_display()
-        if ok:
-            mach_log_text.value = "Сетка: следующая позиция"
-            mach_log_text.color = ft.Colors.GREEN_300
-        else:
-            mach_log_text.value = "Сетка пройдена полностью"
-            mach_log_text.color = ft.Colors.ORANGE_300
-        page.update()
+    async def _on_grid_next(e):
+        """Выбирает следующую ячейку без движения."""
+        await _operate(motion.grid_next)
 
-    async def _on_grid_reset(e) -> None:
-        engine.mach3.grid_reset()
-        _update_grid_display()
-        mach_log_text.value = "Сетка: сброшена в (0, 0)"
-        mach_log_text.color = ft.Colors.WHITE54
-        page.update()
+    async def _on_grid_reset(e):
+        """Сбрасывает курсор сетки."""
+        await _operate(motion.grid_reset)
 
-    async def _on_grid_goto(e) -> None:
-        if not _mach_connected[0]:
-            mach_log_text.value = "Манипулятор не подключён"
-            mach_log_text.color = ft.Colors.RED_300
-            page.update()
-            return
-        feed = int(_mach3_cfg.get("feed_speed", 700))
-        try:
-            gx, gy = engine.mach3.grid_coords()
-        except Exception as exc:
-            mach_log_text.value = f"Ошибка сетки: {exc}"
-            mach_log_text.color = ft.Colors.RED_300
-            page.update()
-            return
-        mach_log_text.value = f"Сетка → X{gx:.2f} Y{gy:.2f}..."
-        mach_log_text.color = ft.Colors.WHITE38
-        page.update()
-        try:
-            await ev_loop.run_in_executor(None, engine.mach3.move_to_grid, feed)
-            pos = await ev_loop.run_in_executor(None, engine.mach3.get_position)
-            _update_dro_display(pos)
-            _refresh_workzone_local()
-            mach_log_text.value = f"Сетка → X{gx:.2f} Y{gy:.2f} OK"
-            mach_log_text.color = ft.Colors.GREEN_300
-        except Exception as exc:
-            mach_log_text.value = f"Ошибка: {exc}"
-            mach_log_text.color = ft.Colors.RED_300
-        page.update()
+    async def _on_grid_goto(e):
+        """Перемещает захват над выбранной ячейкой."""
+        await _operate(motion.move_to_grid, motion.config["feed_speed"])
 
-    async def _on_grid_step(e) -> None:
-        if not _mach_connected[0]:
-            mach_log_text.value = "Манипулятор не подключён"
-            mach_log_text.color = ft.Colors.RED_300
-            page.update()
-            return
-        feed = int(_mach3_cfg.get("feed_speed", 700))
-        mach_log_text.value = "Сетка: шаг + перемещение..."
-        mach_log_text.color = ft.Colors.WHITE38
-        page.update()
-        try:
-            resp = await ev_loop.run_in_executor(None, engine.mach3.step_grid, feed)
-            pos = await ev_loop.run_in_executor(None, engine.mach3.get_position)
-            _update_dro_display(pos)
-            _update_grid_display()
-            _refresh_workzone_local()
-            mach_log_text.value = f"Сетка: {resp}"
-            mach_log_text.color = (
-                ft.Colors.ORANGE_300 if "пройдена" in (resp or "")
-                else ft.Colors.GREEN_300
-            )
-        except Exception as exc:
-            mach_log_text.value = f"Ошибка: {exc}"
-            mach_log_text.color = ft.Colors.RED_300
-        page.update()
+    async def _on_grid_step(e):
+        """Совмещает смену ячейки с перемещением."""
+        await _operate(motion.step_grid, motion.config["feed_speed"])
 
     grid_btn_next = ft.OutlinedButton(
         content=ft.Row(controls=[
@@ -1729,8 +1718,8 @@ async def main(page: ft.Page) -> None:
                 ft.IconButton(
                     icon=ft.Icons.CHECK_CIRCLE_OUTLINE,
                     tooltip="Проверить рабочую зону",
-                    icon_size=18, icon_color=ft.Colors.WHITE54,
-                    on_click=_on_check_workzone,
+                    icon_size=18, icon_color=ft.Colors.WHITE_54,
+                    on_click=_on_mach_refresh_dro,
                     style=ft.ButtonStyle(padding=ft.Padding.all(4)),
                 ),
             ], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -1742,23 +1731,26 @@ async def main(page: ft.Page) -> None:
 
     # ── auto-cycle (pick & place) ─────────────────────────────────
 
-    _cycle_running = [False]
-    _cycle_cancel = [False]
-    _cycle_task: list[asyncio.Task | None] = [None]
-
     cycle_status_text = ft.Text(
-        "Цикл: остановлен", size=11, color=ft.Colors.WHITE54,
+        "Цикл: остановлен", size=11, color=ft.Colors.WHITE_54,
     )
     cycle_progress_text = ft.Text(
-        "", size=11, color=ft.Colors.WHITE38,
+        "", size=11, color=ft.Colors.WHITE_38,
     )
 
-    def _cycle_log(msg: str, color: ft.Colors = ft.Colors.WHITE70) -> None:
+    def _cycle_log(msg: str, color: ft.Colors = ft.Colors.WHITE_70) -> None:
+        """Обновляет сообщение оператора о ходе цикла.
+
+        Args:
+            msg: Текст сообщения.
+            color: Цвет отрисовки.
+        """
         cycle_status_text.value = f"Цикл: {msg}"
         cycle_status_text.color = color
 
     def _cycle_progress() -> None:
-        g = engine.mach3.grid
+        """Переводит строку и столбец в номер ячейки."""
+        g = motion.grid
         rows = g["rows"] or 1
         cols = g["cols"] or 1
         total = rows * cols
@@ -1767,266 +1759,30 @@ async def main(page: ft.Page) -> None:
             done = total
         cycle_progress_text.value = f"Слот {min(done + 1, total)} / {total}"
 
-    def _wait_for_nearest(timeout_s: float):
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            n = engine.last_shared.get("particle_nearest")
-            if n is not None:
-                return n
-            time.sleep(0.1)
-        return None
+    def _report_cycle(message):
+        """Переносит прогресс рабочего потока в интерфейс.
 
-    async def _auto_cycle() -> None:
-        cycle_cfg = _mach3_cfg.get("cycle", {}) or {}
-        pickup_z = float(cycle_cfg.get("pickup_z", -35.0))
-        safe_z = float(cycle_cfg.get("safe_z", -10.0))
-        dwell_s = float(cycle_cfg.get("dwell_s", 0.5))
-        align_a = bool(cycle_cfg.get("align_a", False))
-        search_timeout = float(cycle_cfg.get("search_timeout_s", 5.0))
-        settle_s = float(cycle_cfg.get("settle_s", 0.3))
-        feed = int(_mach3_cfg.get("feed_speed", 700))
-        feed_slow = int(_mach3_cfg.get("feed_speed_slow", 200))
-        vox = float(_mach3_cfg.get("vacuum_offset_x", -44.0))
-        voy = float(_mach3_cfg.get("vacuum_offset_y", -6.0))
-
-        if not _mach_connected[0]:
-            _cycle_log("манипулятор не подключён", ft.Colors.RED_300)
-            page.update()
-            return
-
-        if engine.mach3.grid["finished"]:
-            _cycle_log("сетка пройдена — нажмите Сброс", ft.Colors.ORANGE_300)
-            page.update()
-            return
-
-        pos0 = engine.mach3.position
-        start_x = float(pos0["x"])
-        start_y = float(pos0["y"])
-        start_a = float(pos0["a"])
-
-        log.info("auto-cycle: start at (%.2f, %.2f) a=%.2f", start_x, start_y, start_a)
-        _cycle_log("инициализация", ft.Colors.YELLOW_300)
+        Args:
+            message: Текст сообщения.
+        """
+        _cycle_log(message)
         _cycle_progress()
+        _update_grid_display()
+        _update_dro_display(motion.position or None)
         page.update()
 
-        slot_done = 0
-        try:
-            while engine.mach3.grid["finished"] is False and not _cycle_cancel[0]:
-                _cycle_progress()
-
-                _cycle_log("возврат в зону поиска…", ft.Colors.WHITE54)
-                page.update()
-                resp = await ev_loop.run_in_executor(
-                    None, engine.mach3.move_to,
-                    start_x, start_y, safe_z, start_a if align_a else None, feed,
-                )
-                if "ОШИБКА" in (resp or ""):
-                    _cycle_log(f"возврат: {resp}", ft.Colors.RED_300)
-                    break
-                _update_dro_display(engine.mach3.position)
-                _refresh_workzone_local()
-                page.update()
-                if _cycle_cancel[0]:
-                    break
-
-                await asyncio.sleep(settle_s)
-
-                _cycle_log("поиск кристалла…", ft.Colors.WHITE70)
-                page.update()
-                nearest = await ev_loop.run_in_executor(
-                    None, _wait_for_nearest, search_timeout,
-                )
-                if nearest is None:
-                    _cycle_log("кристаллы не найдены — стоп", ft.Colors.ORANGE_300)
-                    break
-                if _cycle_cancel[0]:
-                    break
-
-                tid = nearest.get("tid", "?")
-                wx = float(nearest.get("x", 0.0))
-                wy = float(nearest.get("y", 0.0))
-                tilt = float(nearest.get("angle", 0.0))
-
-                _cycle_log(
-                    f"#{tid}: к кристаллу dx={wx:+.2f}, dy={wy:+.2f}",
-                    ft.Colors.BLUE_200,
-                )
-                page.update()
-                resp = await ev_loop.run_in_executor(
-                    None, engine.mach3.move_to_crystal, wx, wy, vox, voy, feed,
-                )
-                if "ОШИБКА" in (resp or ""):
-                    _cycle_log(f"подъезд: {resp}", ft.Colors.RED_300)
-                    break
-                _update_dro_display(engine.mach3.position)
-                _refresh_workzone_local()
-                page.update()
-                if _cycle_cancel[0]:
-                    break
-
-                if align_a:
-                    _cycle_log(f"#{tid}: поворот A на {-tilt:+.1f}°", ft.Colors.WHITE70)
-                    page.update()
-                    resp = await ev_loop.run_in_executor(
-                        None, engine.mach3.move_relative, "a", -tilt, feed,
-                    )
-                    if "ОШИБКА" in (resp or ""):
-                        _cycle_log(f"поворот A: {resp}", ft.Colors.ORANGE_300)
-                    _update_dro_display(engine.mach3.position)
-                    page.update()
-                    if _cycle_cancel[0]:
-                        break
-
-                _cycle_log(f"#{tid}: имитация захвата (Z↓)", ft.Colors.AMBER_300)
-                page.update()
-                resp = await ev_loop.run_in_executor(
-                    None, engine.mach3.move_to, None, None, pickup_z, None, feed_slow,
-                )
-                if "ОШИБКА" in (resp or ""):
-                    _cycle_log(f"захват Z↓: {resp}", ft.Colors.RED_300)
-                    break
-                _update_dro_display(engine.mach3.position)
-                page.update()
-                if _cycle_cancel[0]:
-                    break
-                await asyncio.sleep(dwell_s)
-                if _cycle_cancel[0]:
-                    break
-
-                resp = await ev_loop.run_in_executor(
-                    None, engine.mach3.move_to, None, None, safe_z, None, feed,
-                )
-                if "ОШИБКА" in (resp or ""):
-                    _cycle_log(f"подъём Z↑: {resp}", ft.Colors.RED_300)
-                    break
-                _update_dro_display(engine.mach3.position)
-                _refresh_workzone_local()
-                page.update()
-                if _cycle_cancel[0]:
-                    break
-
-                gx, gy = engine.mach3.grid_coords()
-                g = engine.mach3.grid
-                slot_label = f"({g['current_row']},{g['current_col']})"
-                _cycle_log(
-                    f"к слоту {slot_label} → X{gx:.2f} Y{gy:.2f}",
-                    ft.Colors.BLUE_200,
-                )
-                page.update()
-                resp = await ev_loop.run_in_executor(
-                    None, engine.mach3.move_to, gx, gy, safe_z, None, feed,
-                )
-                if "ОШИБКА" in (resp or ""):
-                    _cycle_log(f"переезд: {resp}", ft.Colors.RED_300)
-                    break
-                _update_dro_display(engine.mach3.position)
-                _refresh_workzone_local()
-                page.update()
-                if _cycle_cancel[0]:
-                    break
-
-                _cycle_log(f"имитация выкладки {slot_label} (Z↓)", ft.Colors.AMBER_300)
-                page.update()
-                resp = await ev_loop.run_in_executor(
-                    None, engine.mach3.move_to, None, None, pickup_z, None, feed_slow,
-                )
-                if "ОШИБКА" in (resp or ""):
-                    _cycle_log(f"выкладка Z↓: {resp}", ft.Colors.RED_300)
-                    break
-                _update_dro_display(engine.mach3.position)
-                page.update()
-                if _cycle_cancel[0]:
-                    break
-                await asyncio.sleep(dwell_s)
-                if _cycle_cancel[0]:
-                    break
-
-                resp = await ev_loop.run_in_executor(
-                    None, engine.mach3.move_to, None, None, safe_z, None, feed,
-                )
-                if "ОШИБКА" in (resp or ""):
-                    _cycle_log(f"подъём Z↑: {resp}", ft.Colors.RED_300)
-                    break
-                _update_dro_display(engine.mach3.position)
-                _refresh_workzone_local()
-                page.update()
-                if _cycle_cancel[0]:
-                    break
-
-                slot_done += 1
-                engine.mach3.grid_next()
-                _update_grid_display()
-                _cycle_progress()
-                _cycle_log(
-                    f"уложено {slot_done} • слот {slot_label} ✓",
-                    ft.Colors.GREEN_300,
-                )
-                page.update()
-        except asyncio.CancelledError:
-            log.info("auto-cycle cancelled")
-        except Exception as exc:
-            log.exception("auto-cycle crashed")
-            _cycle_log(f"исключение: {exc}", ft.Colors.RED_300)
-
-        if _cycle_cancel[0]:
-            _cycle_log(f"остановлен оператором (уложено {slot_done})",
-                       ft.Colors.ORANGE_300)
-        elif engine.mach3.grid["finished"]:
-            _cycle_log(f"сетка пройдена • уложено {slot_done}",
-                       ft.Colors.GREEN_300)
-        log.info("auto-cycle: end, placed=%d", slot_done)
-
-        _cycle_running[0] = False
-        _cycle_cancel[0] = False
-        cycle_btn.icon = ft.Icons.PLAY_ARROW
-        cycle_btn.bgcolor = ft.Colors.DEEP_PURPLE_700
-        cycle_btn.content = ft.Row(controls=[
-            ft.Icon(ft.Icons.PLAY_ARROW, size=14, color=ft.Colors.WHITE),
-            ft.Text("Авто-цикл", size=11, color=ft.Colors.WHITE),
-        ], spacing=4, tight=True)
+    async def _on_cycle_toggle(e):
+        """Проверяет готовность и запускает последовательность захвата."""
+        if busy or not motion.connected or not _live_frame():
+            _cycle_log("нужны подключение и активный поток", ft.Colors.AMBER_300)
+            page.update()
+            return
+        cancelled.clear()
+        await _operate(run_cycle, motion, _live_frame, cancelled,
+                       lambda msg: ev_loop.call_soon_threadsafe(_report_cycle, msg),
+                       message="Последовательность завершена. Проверьте выкладку")
+        _cycle_log(mach_log_text.value, mach_log_text.color)
         page.update()
-
-    async def _on_cycle_toggle(e) -> None:
-        if _cycle_running[0]:
-            _cycle_cancel[0] = True
-            _cycle_log("останавливаем…", ft.Colors.ORANGE_300)
-            cycle_btn.disabled = True
-            page.update()
-            task = _cycle_task[0]
-            if task is not None:
-                try:
-                    await asyncio.wait_for(asyncio.shield(task), timeout=8.0)
-                except asyncio.TimeoutError:
-                    task.cancel()
-                except Exception:
-                    pass
-            cycle_btn.disabled = False
-            page.update()
-            return
-
-        if not _mach_connected[0]:
-            _cycle_log("манипулятор не подключён", ft.Colors.RED_300)
-            page.update()
-            return
-        if not engine.running:
-            _cycle_log("видеопоток не запущен", ft.Colors.RED_300)
-            page.update()
-            return
-        if engine.mach3.grid["finished"]:
-            _cycle_log("сетка пройдена — сделайте Сброс", ft.Colors.ORANGE_300)
-            page.update()
-            return
-
-        _cycle_running[0] = True
-        _cycle_cancel[0] = False
-        cycle_btn.bgcolor = ft.Colors.RED_700
-        cycle_btn.content = ft.Row(controls=[
-            ft.Icon(ft.Icons.STOP, size=14, color=ft.Colors.WHITE),
-            ft.Text("Стоп цикл", size=11, color=ft.Colors.WHITE),
-        ], spacing=4, tight=True)
-        page.update()
-
-        _cycle_task[0] = asyncio.ensure_future(_auto_cycle())
 
     cycle_btn = ft.Button(
         content=ft.Row(controls=[
@@ -2066,10 +1822,9 @@ async def main(page: ft.Page) -> None:
         content=ft.Column(controls=[
             ft.Row(controls=[
                 ft.Icon(ft.Icons.PRECISION_MANUFACTURING, size=16, color=ft.Colors.BLUE_200),
-                ft.Text("Манипулятор Mach3", size=12, weight=ft.FontWeight.W_600),
+                ft.Text("Манипулятор PiBot", size=12, weight=ft.FontWeight.W_600),
                 ft.Container(expand=True),
-                mach_appbar_icon,
-                ft.Container(width=4),
+                mode_label, unlock,
                 ft.IconButton(icon=ft.Icons.LINK, tooltip="Подключить",
                               icon_size=16, icon_color=ft.Colors.GREEN_300,
                               on_click=_on_mach_connect,
@@ -2079,7 +1834,7 @@ async def main(page: ft.Page) -> None:
                               on_click=_on_mach_disconnect,
                               style=ft.ButtonStyle(padding=ft.Padding.all(4))),
                 ft.IconButton(icon=ft.Icons.REFRESH, tooltip="Обновить DRO",
-                              icon_size=16, icon_color=ft.Colors.WHITE38,
+                              icon_size=16, icon_color=ft.Colors.WHITE_38,
                               on_click=_on_mach_refresh_dro,
                               style=ft.ButtonStyle(padding=ft.Padding.all(4))),
             ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -2104,21 +1859,21 @@ async def main(page: ft.Page) -> None:
             ),
             grid_section,
             cycle_section,
-            ft.Divider(height=4, color=ft.Colors.WHITE10),
+            ft.Divider(height=4, color=ft.Colors.WHITE_10),
             ft.Row(controls=[
-                ft.Text("Управление", size=11, color=ft.Colors.WHITE54),
+                ft.Text("Управление", size=11, color=ft.Colors.WHITE_54),
                 ft.Container(expand=True),
                 jog_hint,
             ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ft.Row(controls=[
-                dpad_xy,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
-                dpad_z,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                dpad_xz,
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
+                dpad_y,
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 dpad_a,
                 ft.Container(expand=True),
                 ft.Column(controls=[
-                    named_cmd_row,
+                    action_row,
                     ft.Row(controls=[
                         ft.Button(
                             content=ft.Text("→ К кристаллу"),
@@ -2136,23 +1891,24 @@ async def main(page: ft.Page) -> None:
         padding=ft.Padding.symmetric(horizontal=12, vertical=8),
         border_radius=8,
         bgcolor=ft.Colors.with_opacity(0.6, ft.Colors.BLACK),
-        border=ft.Border.all(1, ft.Colors.WHITE10),
+        border=ft.Border.all(1, ft.Colors.WHITE_10),
         visible=False,
     )
 
     def on_toggle_machine(e) -> None:
+        """Переключает видимость пульта PiBot."""
         machine_panel.visible = not machine_panel.visible
         if machine_panel.visible:
             machine_btn_wrap.bgcolor = ft.Colors.with_opacity(0.25, ft.Colors.TEAL_200)
             machine_btn.icon_color = ft.Colors.TEAL_200
         else:
             machine_btn_wrap.bgcolor = ft.Colors.TRANSPARENT
-            machine_btn.icon_color = ft.Colors.WHITE70
+            machine_btn.icon_color = ft.Colors.WHITE_70
         page.update()
 
     machine_btn = ft.IconButton(
-        icon=ft.Icons.PRECISION_MANUFACTURING, tooltip="Манипулятор Mach3",
-        icon_color=ft.Colors.WHITE70, icon_size=28, visible=False,
+        icon=ft.Icons.PRECISION_MANUFACTURING, tooltip="Манипулятор PiBot",
+        icon_color=ft.Colors.WHITE_70, icon_size=28, visible=False,
         on_click=on_toggle_machine,
     )
 
@@ -2166,6 +1922,7 @@ async def main(page: ft.Page) -> None:
     # ── helpers ───────────────────────────────────────────────────
 
     def _current_ui_snapshot() -> dict:
+        """Собирает текущие параметры видео и список модулей."""
         src_type = "camera" if "camera" in source_toggle.selected else "file"
         cam_idx = int(cam_dd.value) if cam_dd.value else 0
         mods = [m for m in available_mods if mod_checks[m].value]
@@ -2176,6 +1933,11 @@ async def main(page: ft.Page) -> None:
         }
 
     def _apply_snapshot_to_config(snap: dict) -> None:
+        """Переносит выбор оператора в конфигурацию.
+
+        Args:
+            snap: Снимок настроек интерфейса.
+        """
         config.source.type = snap["type"]
         config.source.camera.index = snap["cam_idx"]
         config.source.file.path = snap["file_path"]
@@ -2185,6 +1947,7 @@ async def main(page: ft.Page) -> None:
     # ── change tracking ───────────────────────────────────────────
 
     def _on_any_change() -> None:
+        """Проверяет необходимость перезапуска потока."""
         snap = _current_ui_snapshot()
         has_running_diff = (
             engine.running and running_snapshot is not None and snap != running_snapshot
@@ -2193,6 +1956,7 @@ async def main(page: ft.Page) -> None:
         page.update()
 
     def _on_file_path_change() -> None:
+        """Обновляет сведения о файле после редактирования пути."""
         _on_any_change()
         path = (file_path_tf.value or "").strip()
         if path:
@@ -2203,6 +1967,7 @@ async def main(page: ft.Page) -> None:
     _stream_task: asyncio.Task | None = None
 
     def _set_playing_ui() -> None:
+        """Включает доступные во время просмотра действия."""
         start_stop_btn.content = ft.Text("Стоп")
         start_stop_btn.icon = ft.Icons.STOP
         pause_btn.visible = True
@@ -2220,10 +1985,10 @@ async def main(page: ft.Page) -> None:
         playback_bar.visible = True
 
     def _set_stopped_ui() -> None:
+        """Сбрасывает элементы управления после завершения потока."""
         nonlocal _paused
         _paused = False
-        if _cycle_running[0]:
-            _cycle_cancel[0] = True
+        cancelled.set()
         start_stop_btn.content = ft.Text("Старт")
         start_stop_btn.icon = ft.Icons.PLAY_ARROW
         status_state.value = "Остановлен"
@@ -2237,16 +2002,16 @@ async def main(page: ft.Page) -> None:
         pause_btn.icon = ft.Icons.PAUSE
         capture_btn.visible = False
         pin_btn.visible = False
-        pin_btn.icon_color = ft.Colors.WHITE70
+        pin_btn.icon_color = ft.Colors.WHITE_70
         engine.pin_tid = None
         transform_btn.visible = False
         transform_btn_wrap.visible = False
         transform_btn_wrap.bgcolor = ft.Colors.TRANSPARENT
-        transform_btn.icon_color = ft.Colors.WHITE70
+        transform_btn.icon_color = ft.Colors.WHITE_70
         machine_btn.visible = False
         machine_btn_wrap.visible = False
         machine_btn_wrap.bgcolor = ft.Colors.TRANSPARENT
-        machine_btn.icon_color = ft.Colors.WHITE70
+        machine_btn.icon_color = ft.Colors.WHITE_70
         machine_panel.visible = False
         zoom_group.visible = False
         zoom_in_btn.visible = False
@@ -2258,6 +2023,7 @@ async def main(page: ft.Page) -> None:
         playback_bar.visible = False
 
     async def _stream_loop() -> None:
+        """Показывает обработанные кадры до отмены или конца записи."""
         log.info(">>> stream_loop")
         frame_count = 0
         _scale_loaded = False
@@ -2283,7 +2049,7 @@ async def main(page: ft.Page) -> None:
                     pin_info = engine.last_shared.get("particle_pin")
                     if pin_info and pin_info.get("just_lost"):
                         engine.pin_tid = None
-                        pin_btn.icon_color = ft.Colors.WHITE70
+                        pin_btn.icon_color = ft.Colors.WHITE_70
                         pin_btn.tooltip = "Закрепить элемент (ПИН)"
 
                     page.update()
@@ -2293,11 +2059,14 @@ async def main(page: ft.Page) -> None:
         except Exception:
             log.exception("stream_loop crash")
         log.info("<<< stream_loop frames=%d", frame_count)
+        if motion.session_open:
+            await _on_mach_disconnect(None)
         engine.stop()
         _set_stopped_ui()
         page.update()
 
     async def _do_start() -> None:
+        """Открывает выбранный источник и запускает задачу чтения."""
         nonlocal _stream_task, running_snapshot
         snap = _current_ui_snapshot()
         _apply_snapshot_to_config(snap)
@@ -2323,13 +2092,15 @@ async def main(page: ft.Page) -> None:
         restart_btn.visible = False
         page.update()
         _stream_task = asyncio.ensure_future(_stream_loop())
-        asyncio.ensure_future(_mach_auto_connect())
 
     async def _do_stop() -> None:
+        """Завершает чтение видео и отключает станок."""
         nonlocal _stream_task, running_snapshot
+        await _on_mach_disconnect(None)
         engine.stop()
         if _stream_task and not _stream_task.done():
             _stream_task.cancel()
+            await asyncio.gather(_stream_task, return_exceptions=True)
         _stream_task = None
         running_snapshot = None
         _set_stopped_ui()
@@ -2340,11 +2111,18 @@ async def main(page: ft.Page) -> None:
     _start_future: asyncio.Future | None = None
 
     async def _show_save_dialog() -> str:
+        """Запрашивает решение о сохранении настроек."""
         nonlocal _start_future
         _start_future = ev_loop.create_future()
 
         def _answer(ans: str):
+            """Создаёт обработчик выбранного ответа.
+
+            Args:
+                ans: Выбор оператора.
+            """
             def handler(e):
+                """Завершает ожидание решения оператора."""
                 if _start_future and not _start_future.done():
                     _start_future.set_result(ans)
             return handler
@@ -2368,6 +2146,7 @@ async def main(page: ft.Page) -> None:
         return result
 
     async def on_start_stop(e) -> None:
+        """Запускает или останавливает просмотр с проверкой изменений."""
         nonlocal saved_snapshot
         if engine.running:
             await _do_stop()
@@ -2388,6 +2167,7 @@ async def main(page: ft.Page) -> None:
         await _do_start()
 
     async def on_restart(e) -> None:
+        """Повторно открывает источник с текущими параметрами."""
         await _do_stop()
         await _do_start()
 
@@ -2405,6 +2185,13 @@ async def main(page: ft.Page) -> None:
     )
 
     def _section_card(icon, title: str, controls: list) -> ft.Container:
+        """Собирает секцию диалога настроек.
+
+        Args:
+            icon: Значок элемента.
+            title: Заголовок секции.
+            controls: Элементы управления.
+        """
         return ft.Container(
             content=ft.Column(
                 controls=[
@@ -2412,7 +2199,7 @@ async def main(page: ft.Page) -> None:
                         ft.Icon(icon, size=18, color=ft.Colors.BLUE_200),
                         ft.Text(title, size=13, weight=ft.FontWeight.W_600),
                     ], spacing=8),
-                    ft.Divider(height=6, color=ft.Colors.WHITE10),
+                    ft.Divider(height=6, color=ft.Colors.WHITE_10),
                     *controls,
                 ],
                 spacing=6,
@@ -2428,8 +2215,11 @@ async def main(page: ft.Page) -> None:
     _crystal_mm = _raw_boot.get("app", {}).get("crystal_size_mm", 0.3)
 
     def on_calibrate(e) -> None:
+        """Оценивает масштаб по известному размеру кристалла."""
         particles = engine.last_shared.get("particle_centers")
-        if not engine.running:
+        if busy or motion.session_open:
+            hint = "Отключите PiBot перед калибровкой"
+        elif not engine.running:
             hint = (
                 "Для калибровки нужен видеопоток.\n\n"
                 "1. Выберите источник видео (камера или файл)\n"
@@ -2476,13 +2266,16 @@ async def main(page: ft.Page) -> None:
         new_scale = round(_crystal_mm / ref_px, 6)
 
         old_sx = _raw_cfg.get("particle_grid", {}).get("scale_x", 0.1)
-        old_sy = _raw_cfg.get("particle_grid", {}).get("scale_y", 0.1)
 
         calib_result = ft.Text("", size=12, selectable=True)
 
         async def _apply_calib(_) -> None:
+            """Сохраняет линейный масштаб и перезапускает обработку."""
+            _raw_cfg.update(json.loads(CONFIG_PATH.read_text("utf-8")))
             _raw_cfg.setdefault("particle_grid", {})["scale_x"] = new_scale
             _raw_cfg["particle_grid"]["scale_y"] = new_scale
+            _raw_cfg["movement"].update(vision_verified=False, cycle_verified=False)
+            motion.config.update(vision_verified=False, cycle_verified=False)
             try:
                 with open(CONFIG_PATH, "w", encoding="utf-8") as fp:
                     json.dump(_raw_cfg, fp, ensure_ascii=False, indent=2)
@@ -2503,21 +2296,21 @@ async def main(page: ft.Page) -> None:
 
         info_col = ft.Column(controls=[
             ft.Row(controls=[
-                ft.Icon(ft.Icons.STRAIGHTEN, size=14, color=ft.Colors.WHITE54),
+                ft.Icon(ft.Icons.STRAIGHTEN, size=14, color=ft.Colors.WHITE_54),
                 ft.Text(f"Элементов в кадре: {len(sizes_px)}", size=12),
             ], spacing=6),
             ft.Row(controls=[
-                ft.Icon(ft.Icons.PHOTO_SIZE_SELECT_LARGE, size=14, color=ft.Colors.WHITE54),
+                ft.Icon(ft.Icons.PHOTO_SIZE_SELECT_LARGE, size=14, color=ft.Colors.WHITE_54),
                 ft.Text(f"Средний размер: {avg_px:.1f} px  |  Медиана: {median_px:.1f} px", size=12),
             ], spacing=6),
             ft.Row(controls=[
-                ft.Icon(ft.Icons.MEMORY, size=14, color=ft.Colors.WHITE54),
+                ft.Icon(ft.Icons.MEMORY, size=14, color=ft.Colors.WHITE_54),
                 ft.Text(f"Эталон кристалла: {_crystal_mm} мм", size=12),
             ], spacing=6),
-            ft.Divider(height=8, color=ft.Colors.WHITE10),
+            ft.Divider(height=8, color=ft.Colors.WHITE_10),
             ft.Row(controls=[
                 ft.Icon(ft.Icons.TUNE, size=14, color=ft.Colors.BLUE_200),
-                ft.Text(f"Текущий масштаб: {old_sx}", size=12, color=ft.Colors.WHITE54),
+                ft.Text(f"Текущий масштаб: {old_sx}", size=12, color=ft.Colors.WHITE_54),
             ], spacing=6),
             ft.Row(controls=[
                 ft.Icon(ft.Icons.ARROW_FORWARD, size=14, color=ft.Colors.GREEN_300),
@@ -2556,8 +2349,7 @@ async def main(page: ft.Page) -> None:
         (шахматная доска / сетка кругов) — кнопка «Авто-определить».
         """
         from __core.__camera.__neural.calibration import (
-            AutoDetectResult, CalibrationPoint, CalibrationResult,
-            PerspectiveCalibrator, auto_detect_pattern,
+            AutoDetectResult, CalibrationPoint, PerspectiveCalibrator, auto_detect_pattern,
             find_chessboard_any_size, find_circles_grid_any_size,
             disable_calibration, save_calibration,
         )
@@ -2577,6 +2369,12 @@ async def main(page: ft.Page) -> None:
         fields: list[tuple[ft.TextField, ft.TextField, ft.TextField, ft.TextField]] = []
 
         def _mk_tf(width: int, hint: str = "") -> ft.TextField:
+            """Создаёт поле координаты опорной точки.
+
+            Args:
+                width: Ширина поля.
+                hint: Подсказка для ввода.
+            """
             return ft.TextField(
                 width=width, dense=True, height=38, text_size=12,
                 hint_text=hint, content_padding=8,
@@ -2606,7 +2404,7 @@ async def main(page: ft.Page) -> None:
                         ft.Container(
                             content=ft.Text(f"P{i + 1}", size=12,
                                               weight=ft.FontWeight.W_600,
-                                              color=ft.Colors.WHITE54),
+                                              color=ft.Colors.WHITE_54),
                             width=24,
                             alignment=ft.Alignment.CENTER,
                         ),
@@ -2623,12 +2421,18 @@ async def main(page: ft.Page) -> None:
         autodetect_state = {"result": None}  # CalibrationResult | None
 
         def _parse_float(tf: ft.TextField) -> float | None:
+            """Читает число с запятой или точкой.
+
+            Args:
+                tf: Текстовое поле.
+            """
             try:
                 return float((tf.value or "").replace(",", ".").strip())
             except (ValueError, TypeError):
                 return None
 
         def _collect_points() -> list[CalibrationPoint] | None:
+            """Проверяет заполнение пар пиксельных и мировых координат."""
             pts: list[CalibrationPoint] = []
             for i, (a, b, c, d) in enumerate(fields):
                 vals = [_parse_float(a), _parse_float(b),
@@ -2645,7 +2449,11 @@ async def main(page: ft.Page) -> None:
             return pts
 
         def _fill_from_corners(corners: list[CalibrationPoint]) -> None:
-            """Заполнить 4 строки таблицы UI углами найденного паттерна."""
+            """Заполнить 4 строки таблицы UI углами найденного паттерна.
+
+            Args:
+                corners: Обнаруженные узлы шаблона.
+            """
             for i in range(min(4, len(corners))):
                 p = corners[i]
                 px_x, px_y, mm_x, mm_y = fields[i]
@@ -2656,6 +2464,7 @@ async def main(page: ft.Page) -> None:
 
         def _compute(_) -> None:
             # Если есть результат от автодетекции — берём его.
+            """Строит гомографию и показывает ошибку."""
             if autodetect_state["result"] is not None:
                 res = autodetect_state["result"]
                 result_text.value = (
@@ -2685,6 +2494,7 @@ async def main(page: ft.Page) -> None:
 
         async def _save_apply(_) -> None:
             # Приоритет: предпосчитанный результат от автодетекции (по N точкам).
+            """Проверяет и сохраняет найденную гомографию."""
             res = autodetect_state["result"]
             if res is None:
                 pts = _collect_points()
@@ -2699,7 +2509,9 @@ async def main(page: ft.Page) -> None:
                     page.update()
                     return
             try:
-                save_calibration(cfg_path, res, enable=True)
+                if busy or motion.session_open or not save_calibration(cfg_path, res, enable=True):
+                    raise ValueError("Отключите PiBot и проверьте доступ к файлу")
+                motion.config.update(vision_verified=False, cycle_verified=False)
             except Exception as ex:
                 result_text.value = f"Ошибка: {ex}"
                 result_text.color = ft.Colors.RED_300
@@ -2764,7 +2576,7 @@ async def main(page: ft.Page) -> None:
                 "Положите эталонный паттерн в поле зрения камеры и нажмите "
                 "«Найти». Размер паттерна определяется автоматически — "
                 "указывать cols/rows не нужно.",
-                size=11, color=ft.Colors.WHITE54,
+                size=11, color=ft.Colors.WHITE_54,
                 width=460,
             )
             ad_status = ft.Text("", size=12, selectable=True)
@@ -2774,12 +2586,23 @@ async def main(page: ft.Page) -> None:
             detect_btn_holder: dict = {"btn": None}
 
             def _read_float(tf: ft.TextField, default: float) -> float:
+                """Разбирает параметр шаблона с резервным значением.
+
+                Args:
+                    tf: Текстовое поле.
+                    default: Значение при ошибке ввода.
+                """
                 try:
                     return float((tf.value or "").replace(",", ".").strip())
                 except (ValueError, TypeError):
                     return default
 
             def _set_busy(busy: bool) -> None:
+                """Блокирует настройки во время поиска мишени.
+
+                Args:
+                    busy: Признак выполняющегося поиска.
+                """
                 ad_progress.visible = busy
                 btn = detect_btn_holder.get("btn")
                 if btn is not None:
@@ -2789,9 +2612,16 @@ async def main(page: ft.Page) -> None:
             def _progress_cb_factory():
                 """Колбэк прогресса от детектора (вызывается из фон. потока)."""
                 def _cb(idx: int, total: int, label: str) -> None:
+                    """Показывает прогресс перебора шаблонов.
+
+                    Args:
+                        idx: Номер попытки.
+                        total: Общее число попыток.
+                        label: Отображаемая подпись.
+                    """
                     try:
                         ad_status.value = f"Поиск: {label} ({idx + 1}/{total})"
-                        ad_status.color = ft.Colors.WHITE70
+                        ad_status.color = ft.Colors.WHITE_70
                         ad_progress.value = (idx + 1) / max(1, total)
                         page.update()
                     except Exception:
@@ -2799,6 +2629,7 @@ async def main(page: ft.Page) -> None:
                 return _cb
 
             async def _do_detect(_) -> None:
+                """Запускает поиск мишени в рабочем потоке."""
                 frame = engine.last_raw_frame
                 if frame is None:
                     ad_status.value = (
@@ -2818,7 +2649,7 @@ async def main(page: ft.Page) -> None:
 
                 _set_busy(True)
                 ad_status.value = "Идёт поиск паттерна…"
-                ad_status.color = ft.Colors.WHITE70
+                ad_status.color = ft.Colors.WHITE_70
                 page.update()
 
                 # Снимок кадра (на случай, если поток обновит его во время работы)
@@ -2827,6 +2658,7 @@ async def main(page: ft.Page) -> None:
                 progress_cb = _progress_cb_factory()
 
                 def _run_detection() -> AutoDetectResult | None:
+                    """Выбирает алгоритм поиска по типу мишени."""
                     try:
                         if p == "chessboard":
                             return find_chessboard_any_size(
@@ -2933,7 +2765,12 @@ async def main(page: ft.Page) -> None:
             page.update()
 
         async def _disable(_) -> None:
-            disable_calibration(cfg_path)
+            """Возвращает линейное преобразование с сохранением матрицы."""
+            if busy or motion.session_open or not disable_calibration(cfg_path):
+                result_text.value = "Отключите PiBot и проверьте доступ к файлу"
+                page.update()
+                return
+            motion.config.update(vision_verified=False, cycle_verified=False)
             try:
                 with open(CONFIG_PATH, "r", encoding="utf-8") as fp:
                     _raw_cfg.clear()
@@ -2951,7 +2788,7 @@ async def main(page: ft.Page) -> None:
                 await _do_start()
 
         status_line = "Калибровка не задана"
-        status_color = ft.Colors.WHITE54
+        status_color = ft.Colors.WHITE_54
         if existing_rms is not None:
             if existing_active:
                 status_line = (
@@ -2967,9 +2804,9 @@ async def main(page: ft.Page) -> None:
         header_row = ft.Row(
             controls=[
                 ft.Container(width=24),
-                ft.Text("px X", size=11, color=ft.Colors.WHITE54, width=76,
+                ft.Text("px X", size=11, color=ft.Colors.WHITE_54, width=76,
                           text_align=ft.TextAlign.CENTER),
-                ft.Text("px Y", size=11, color=ft.Colors.WHITE54, width=76,
+                ft.Text("px Y", size=11, color=ft.Colors.WHITE_54, width=76,
                           text_align=ft.TextAlign.CENTER),
                 ft.Text("мм X", size=11, color=ft.Colors.BLUE_200, width=76,
                           text_align=ft.TextAlign.CENTER),
@@ -2986,7 +2823,7 @@ async def main(page: ft.Page) -> None:
                     "Введите 4 опорные точки или нажмите «Авто-определить» — "
                     "программа найдёт точки по эталонному паттерну "
                     "(шахматная доска / сетка кругов) на текущем кадре.",
-                    size=11, color=ft.Colors.WHITE54,
+                    size=11, color=ft.Colors.WHITE_54,
                 ),
                 ft.Container(height=4),
                 header_row,
@@ -3038,7 +2875,7 @@ async def main(page: ft.Page) -> None:
 
     perspective_btn = ft.IconButton(
         icon=ft.Icons.GRID_4X4, tooltip="Перспективная калибровка (4 точки)",
-        icon_color=ft.Colors.WHITE70, icon_size=22,
+        icon_color=ft.Colors.WHITE_70, icon_size=22,
         on_click=on_perspective_calibrate,
     )
 
@@ -3047,38 +2884,38 @@ async def main(page: ft.Page) -> None:
         snap = engine.metrics_snapshot()
         rows: list[ft.Row] = [
             ft.Row(controls=[
-                ft.Text("Мод", size=11, color=ft.Colors.WHITE54, width=190,
+                ft.Text("Мод", size=11, color=ft.Colors.WHITE_54, width=190,
                           weight=ft.FontWeight.W_600),
-                ft.Text("avg, мс", size=11, color=ft.Colors.WHITE54, width=70,
+                ft.Text("avg, мс", size=11, color=ft.Colors.WHITE_54, width=70,
                           text_align=ft.TextAlign.RIGHT,
                           weight=ft.FontWeight.W_600),
-                ft.Text("max, мс", size=11, color=ft.Colors.WHITE54, width=70,
+                ft.Text("max, мс", size=11, color=ft.Colors.WHITE_54, width=70,
                           text_align=ft.TextAlign.RIGHT,
                           weight=ft.FontWeight.W_600),
-                ft.Text("FPS", size=11, color=ft.Colors.WHITE54, width=60,
+                ft.Text("FPS", size=11, color=ft.Colors.WHITE_54, width=60,
                           text_align=ft.TextAlign.RIGHT,
                           weight=ft.FontWeight.W_600),
-                ft.Text("calls", size=11, color=ft.Colors.WHITE54, width=70,
+                ft.Text("calls", size=11, color=ft.Colors.WHITE_54, width=70,
                           text_align=ft.TextAlign.RIGHT,
                           weight=ft.FontWeight.W_600),
-                ft.Text("err", size=11, color=ft.Colors.WHITE54, width=50,
+                ft.Text("err", size=11, color=ft.Colors.WHITE_54, width=50,
                           text_align=ft.TextAlign.RIGHT,
                           weight=ft.FontWeight.W_600),
             ], spacing=4),
-            ft.Divider(height=4, color=ft.Colors.WHITE10),
+            ft.Divider(height=4, color=ft.Colors.WHITE_10),
         ]
         for m in snap.get("mods", []):
-            err_color = ft.Colors.RED_300 if m["errors"] > 0 else ft.Colors.WHITE70
+            err_color = ft.Colors.RED_300 if m["errors"] > 0 else ft.Colors.WHITE_70
             rows.append(ft.Row(controls=[
                 ft.Text(m["name"], size=11, width=190, color=ft.Colors.WHITE),
                 ft.Text(f"{m['avg_ms']:.2f}", size=11, width=70,
-                          text_align=ft.TextAlign.RIGHT, color=ft.Colors.WHITE70),
+                          text_align=ft.TextAlign.RIGHT, color=ft.Colors.WHITE_70),
                 ft.Text(f"{m['max_ms']:.2f}", size=11, width=70,
-                          text_align=ft.TextAlign.RIGHT, color=ft.Colors.WHITE54),
+                          text_align=ft.TextAlign.RIGHT, color=ft.Colors.WHITE_54),
                 ft.Text(f"{m['fps']:.1f}", size=11, width=60,
-                          text_align=ft.TextAlign.RIGHT, color=ft.Colors.WHITE70),
+                          text_align=ft.TextAlign.RIGHT, color=ft.Colors.WHITE_70),
                 ft.Text(str(m["calls"]), size=11, width=70,
-                          text_align=ft.TextAlign.RIGHT, color=ft.Colors.WHITE54),
+                          text_align=ft.TextAlign.RIGHT, color=ft.Colors.WHITE_54),
                 ft.Text(str(m["errors"]), size=11, width=50,
                           text_align=ft.TextAlign.RIGHT, color=err_color),
             ], spacing=4))
@@ -3113,19 +2950,20 @@ async def main(page: ft.Page) -> None:
                         f"avg {snap['avg_total_ms']:.2f} мс, "
                         f"кадров {snap['total_frames']}, "
                         f"дропов {snap['dropped_frames']}",
-                        size=12, color=ft.Colors.WHITE70,
+                        size=12, color=ft.Colors.WHITE_70,
                     ),
                 ], spacing=6),
                 ft.Container(height=6),
                 *rows,
-                ft.Divider(height=8, color=ft.Colors.WHITE10),
-                ft.Text(kc_line, size=11, color=ft.Colors.WHITE54),
-                ft.Text(prof_line, size=11, color=ft.Colors.WHITE54),
+                ft.Divider(height=8, color=ft.Colors.WHITE_10),
+                ft.Text(kc_line, size=11, color=ft.Colors.WHITE_54),
+                ft.Text(prof_line, size=11, color=ft.Colors.WHITE_54),
             ],
             spacing=2, tight=True, width=560,
         )
 
         async def _toggle_profiler(_) -> None:
+            """Переключает профилирование функций."""
             try:
                 from __core.__camera.__neural.optim import get_profiler
                 p = get_profiler()
@@ -3137,6 +2975,7 @@ async def main(page: ft.Page) -> None:
             on_show_metrics(None)
 
         async def _reset(_) -> None:
+            """Сбрасывает накопленные показатели."""
             if engine._neural is not None:
                 engine._neural.reset_metrics()
             try:
@@ -3169,13 +3008,13 @@ async def main(page: ft.Page) -> None:
 
     metrics_btn = ft.IconButton(
         icon=ft.Icons.SPEED, tooltip="Метрики пайплайна",
-        icon_color=ft.Colors.WHITE70, icon_size=22,
+        icon_color=ft.Colors.WHITE_70, icon_size=22,
         on_click=on_show_metrics,
     )
 
     calibrate_btn = ft.IconButton(
         icon=ft.Icons.SQUARE_FOOT, tooltip="Калибровка масштаба",
-        icon_color=ft.Colors.WHITE70, icon_size=22,
+        icon_color=ft.Colors.WHITE_70, icon_size=22,
         on_click=on_calibrate,
     )
 
@@ -3183,6 +3022,7 @@ async def main(page: ft.Page) -> None:
     _cur_crystal_mm = _raw_boot.get("app", {}).get("crystal_size_mm", 0.3)
 
     def on_settings(e) -> None:
+        """Открывает параметры зрения, источника и станка."""
         nonlocal _crystal_mm
 
         fs_switch = ft.Switch(
@@ -3196,7 +3036,7 @@ async def main(page: ft.Page) -> None:
             label="Размер кристалла (мм)",
             width=200, text_size=13, dense=True,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=12, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=12, color=ft.Colors.WHITE_38),
         )
 
         _mv_cfg = {}
@@ -3205,32 +3045,25 @@ async def main(page: ft.Page) -> None:
                 _mv_cfg = json.load(_mf).get("movement", {})
         except Exception:
             pass
-        mach_ip_field = ft.TextField(
-            value=_mv_cfg.get("mach3_ip", "192.168.1.125"),
-            label="IP сервера", text_size=13, dense=True, expand=2,
-        )
-        mach_port_field = ft.TextField(
-            value=str(_mv_cfg.get("mach3_port", 5555)),
-            label="Порт", text_size=13, dense=True, expand=1,
-            keyboard_type=ft.KeyboardType.NUMBER,
-        )
+        port_field = ft.TextField(value=motion.config["port"], label="USB-порт PiBot", expand=True)
+        simulation = ft.Switch(label="Симуляция", value=motion.simulate)
         vac_x_field = ft.TextField(
             value=str(_mv_cfg.get("vacuum_offset_x", -44.0)),
             label="X", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
-        vac_y_field = ft.TextField(
-            value=str(_mv_cfg.get("vacuum_offset_y", -6.0)),
-            label="Y", text_size=13, dense=True, expand=1,
+        vac_z_field = ft.TextField(
+            value=str(_mv_cfg.get("vacuum_offset_z", -6.0)),
+            label="Z", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
         feed_field = ft.TextField(
             value=str(_mv_cfg.get("feed_speed", 700)),
             label="Подача", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм/м", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм/м", size=11, color=ft.Colors.WHITE_38),
         )
 
         _colba_cfg = _mv_cfg.get("colba", {}) or {}
@@ -3238,51 +3071,51 @@ async def main(page: ft.Page) -> None:
             value=str(_colba_cfg.get("x", 12.0)),
             label="X центра", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
-        colba_y_field = ft.TextField(
-            value=str(_colba_cfg.get("y", 48.0)),
-            label="Y центра", text_size=13, dense=True, expand=1,
+        colba_z_field = ft.TextField(
+            value=str(_colba_cfg.get("z", 48.0)),
+            label="Z центра", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
         colba_r_field = ft.TextField(
             value=str(_colba_cfg.get("r", 40.0)),
             label="Радиус", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
         colba_h_field = ft.TextField(
             value=str(_colba_cfg.get("h", 10.0)),
             label="Высота", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
 
         _cycle_cfg = _mv_cfg.get("cycle", {}) or {}
         cycle_pickup_field = ft.TextField(
-            value=str(_cycle_cfg.get("pickup_z", -35.0)),
-            label="Z захвата", text_size=13, dense=True, expand=1,
+            value=str(_cycle_cfg.get("pickup_y", -35.0)),
+            label="Y захвата", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
         cycle_safe_field = ft.TextField(
-            value=str(_cycle_cfg.get("safe_z", -10.0)),
-            label="Z безопасн.", text_size=13, dense=True, expand=1,
+            value=str(_cycle_cfg.get("safe_y", -10.0)),
+            label="Y безопасн.", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
         cycle_dwell_field = ft.TextField(
             value=str(_cycle_cfg.get("dwell_s", 0.5)),
             label="Пауза", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("сек", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("сек", size=11, color=ft.Colors.WHITE_38),
         )
         cycle_search_field = ft.TextField(
             value=str(_cycle_cfg.get("search_timeout_s", 5.0)),
             label="Таймаут поиска", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("сек", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("сек", size=11, color=ft.Colors.WHITE_38),
         )
         cycle_align_switch = ft.Switch(
             label="Выравнивать чашку Петри по углу кристалла (ось A)",
@@ -3305,13 +3138,13 @@ async def main(page: ft.Page) -> None:
             value=str(_grid_cfg.get("row_spacing", 2.0)),
             label="Шаг строк", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
         grid_cs_field = ft.TextField(
             value=str(_grid_cfg.get("col_spacing", 2.0)),
             label="Шаг столб.", text_size=13, dense=True, expand=1,
             keyboard_type=ft.KeyboardType.NUMBER,
-            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE38),
+            suffix=ft.Text("мм", size=11, color=ft.Colors.WHITE_38),
         )
 
         settings_result = ft.Text("", size=12, selectable=True)
@@ -3328,6 +3161,11 @@ async def main(page: ft.Page) -> None:
                 dlg_mod_switches[mn].disabled = True
 
         def _enforce_deps(changed_name: str) -> None:
+            """Согласует выбор модулей с их зависимостями.
+
+            Args:
+                changed_name: Имя переключённого модуля.
+            """
             changed_val = dlg_mod_switches[changed_name].value
             if changed_val:
                 for dep in MOD_META.get(changed_name, {}).get("deps", []):
@@ -3344,6 +3182,11 @@ async def main(page: ft.Page) -> None:
             dlg_mod_switches[mn].on_change = lambda e, m=_mn: _enforce_deps(m)
 
         def _build_mod_row(mn: str) -> ft.Container:
+            """Показывает назначение модуля и его зависимости.
+
+            Args:
+                mn: Имя отображаемого модуля.
+            """
             meta = MOD_META.get(mn, {})
             dep_names = [MOD_META.get(d, {}).get("title", d.lstrip("_")) for d in meta.get("deps", [])]
             dep_text = f"Зависит от: {', '.join(dep_names)}" if dep_names else ""
@@ -3355,7 +3198,7 @@ async def main(page: ft.Page) -> None:
                     bgcolor=ft.Colors.RED_700, border_radius=4,
                     padding=ft.Padding.symmetric(horizontal=6, vertical=2),
                 ))
-            info_parts = [ft.Text(meta.get("desc", ""), size=11, color=ft.Colors.WHITE54)]
+            info_parts = [ft.Text(meta.get("desc", ""), size=11, color=ft.Colors.WHITE_54)]
             if dep_text:
                 info_parts.append(ft.Text(dep_text, size=10, color=ft.Colors.BLUE_200, italic=True))
             return ft.Container(
@@ -3379,6 +3222,7 @@ async def main(page: ft.Page) -> None:
         file_panel.visible = not is_cam_now
 
         def _save_settings(_) -> None:
+            """Проверяет и записывает параметры при отключённом станке."""
             nonlocal _crystal_mm, _cur_window_mode, _cur_crystal_mm
             try:
                 new_crystal = float(crystal_field.value.replace(",", "."))
@@ -3404,95 +3248,25 @@ async def main(page: ft.Page) -> None:
                 new_mods = [m for m in available_mods if mod_checks[m].value]
                 raw.setdefault("neural", {})["mods"] = new_mods
                 mv_sec = raw.setdefault("movement", {})
-                mv_sec["mach3_ip"] = mach_ip_field.value.strip()
-                try:
-                    mv_sec["mach3_port"] = int(mach_port_field.value.strip())
-                except (ValueError, TypeError):
-                    mv_sec["mach3_port"] = 5555
-                try:
-                    mv_sec["vacuum_offset_x"] = float(vac_x_field.value.replace(",", "."))
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    mv_sec["vacuum_offset_y"] = float(vac_y_field.value.replace(",", "."))
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    mv_sec["feed_speed"] = int(feed_field.value.strip())
-                except (ValueError, TypeError):
-                    pass
-
-                cb_sec = mv_sec.setdefault("colba", {})
-                try:
-                    cb_sec["x"] = float(colba_x_field.value.replace(",", "."))
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    cb_sec["y"] = float(colba_y_field.value.replace(",", "."))
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    cb_r_val = float(colba_r_field.value.replace(",", "."))
-                    if cb_r_val > 0:
-                        cb_sec["r"] = cb_r_val
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    cb_h_val = float(colba_h_field.value.replace(",", "."))
-                    if cb_h_val > 0:
-                        cb_sec["h"] = cb_h_val
-                except (ValueError, TypeError):
-                    pass
-
-                cy_sec = mv_sec.setdefault("cycle", {})
-                try:
-                    cy_sec["pickup_z"] = float(cycle_pickup_field.value.replace(",", "."))
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    cy_sec["safe_z"] = float(cycle_safe_field.value.replace(",", "."))
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    dw = float(cycle_dwell_field.value.replace(",", "."))
-                    if dw >= 0:
-                        cy_sec["dwell_s"] = dw
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    st = float(cycle_search_field.value.replace(",", "."))
-                    if st > 0:
-                        cy_sec["search_timeout_s"] = st
-                except (ValueError, TypeError):
-                    pass
-                cy_sec["align_a"] = bool(cycle_align_switch.value)
-
-                gr_sec = mv_sec.setdefault("grid", {})
-                try:
-                    gr_rows = int(grid_rows_field.value.strip())
-                    if gr_rows >= 1:
-                        gr_sec["rows"] = gr_rows
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    gr_cols = int(grid_cols_field.value.strip())
-                    if gr_cols >= 1:
-                        gr_sec["cols"] = gr_cols
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    gr_rs = float(grid_rs_field.value.replace(",", "."))
-                    if gr_rs >= 0:
-                        gr_sec["row_spacing"] = gr_rs
-                except (ValueError, TypeError):
-                    pass
-                try:
-                    gr_cs = float(grid_cs_field.value.replace(",", "."))
-                    if gr_cs >= 0:
-                        gr_sec["col_spacing"] = gr_cs
-                except (ValueError, TypeError):
-                    pass
-
+                if busy or motion.session_open:
+                    raise ValueError("Отключите PiBot перед сохранением")
+                mv_sec.update(port=port_field.value.strip(), simulate=simulation.value,
+                              vacuum_offset_x=float(vac_x_field.value.replace(",", ".")),
+                              vacuum_offset_z=float(vac_z_field.value.replace(",", ".")),
+                              feed_speed=int(feed_field.value))
+                mv_sec["colba"] = {k: float(field.value.replace(",", ".")) for k, field in
+                    zip("xzrh", (colba_x_field, colba_z_field, colba_r_field, colba_h_field))}
+                mv_sec["cycle"].update(pickup_y=float(cycle_pickup_field.value.replace(",", ".")),
+                    safe_y=float(cycle_safe_field.value.replace(",", ".")),
+                    dwell_s=float(cycle_dwell_field.value.replace(",", ".")),
+                    search_timeout_s=float(cycle_search_field.value.replace(",", ".")),
+                    align_a=bool(cycle_align_switch.value))
+                mv_sec["grid"].update(rows=int(grid_rows_field.value), cols=int(grid_cols_field.value),
+                    row_spacing=float(grid_rs_field.value.replace(",", ".")),
+                    col_spacing=float(grid_cs_field.value.replace(",", ".")))
+                if mv_sec != motion.config:
+                    mv_sec.update(hardware_verified=False, cycle_verified=False, vision_verified=False)
+                Motion(mv_sec)
                 with open(CONFIG_PATH, "w", encoding="utf-8") as fp:
                     json.dump(raw, fp, ensure_ascii=False, indent=2)
                     fp.write("\n")
@@ -3507,13 +3281,12 @@ async def main(page: ft.Page) -> None:
             _crystal_mm = new_crystal
             page.window.full_screen = (new_wm == "fullscreen")
 
-            _mach3_cfg.update(mv_sec)
-            engine.mach3.configure(
-                mv_sec.get("mach3_ip", "192.168.1.125"),
-                int(mv_sec.get("mach3_port", 5555)),
-            )
-            _apply_colba_from_cfg()
-            _apply_grid_from_cfg()
+            _raw_cfg.update(raw)
+            if mv_sec != motion.config:
+                motion.configure(mv_sec)
+            mode_label.value = "Симулятор" if motion.simulate else "PiBot · USB"
+            unlock.visible = not motion.simulate
+            action_row.controls[-1].visible = not motion.simulate
             _update_colba_display()
             _update_grid_display()
             _refresh_workzone_local()
@@ -3574,7 +3347,7 @@ async def main(page: ft.Page) -> None:
                     crystal_field,
                     ft.Text(
                         "Используется при калибровке масштаба.",
-                        size=11, color=ft.Colors.WHITE38, italic=True,
+                        size=11, color=ft.Colors.WHITE_38, italic=True,
                     ),
                 ], spacing=2, tight=True),
             ),
@@ -3586,16 +3359,16 @@ async def main(page: ft.Page) -> None:
                 content=ft.Column(controls=[
                     ft.Row(controls=[
                         ft.Icon(ft.Icons.PRECISION_MANUFACTURING, size=18, color=ft.Colors.BLUE_200),
-                        ft.Text("Манипулятор Mach3", size=13, weight=ft.FontWeight.W_600),
+                        ft.Text("Манипулятор PiBot", size=13, weight=ft.FontWeight.W_600),
                     ], spacing=8),
                     ft.Container(height=6),
-                    ft.Text("Подключение", size=11, color=ft.Colors.WHITE54),
-                    ft.Row(controls=[mach_ip_field, mach_port_field], spacing=8),
+                    ft.Text("Подключение", size=11, color=ft.Colors.WHITE_54),
+                    ft.Row(controls=[port_field, simulation], spacing=8),
                     ft.Container(height=6),
-                    ft.Text("Смещение вакуумной трубки от камеры", size=11, color=ft.Colors.WHITE54),
-                    ft.Row(controls=[vac_x_field, vac_y_field], spacing=8),
+                    ft.Text("Смещение вакуумной трубки от камеры", size=11, color=ft.Colors.WHITE_54),
+                    ft.Row(controls=[vac_x_field, vac_z_field], spacing=8),
                     ft.Container(height=6),
-                    ft.Text("Скорость движения", size=11, color=ft.Colors.WHITE54),
+                    ft.Text("Скорость движения", size=11, color=ft.Colors.WHITE_54),
                     ft.Row(controls=[feed_field], spacing=8),
                 ], spacing=2, tight=True),
             ),
@@ -3611,15 +3384,15 @@ async def main(page: ft.Page) -> None:
                     ], spacing=8),
                     ft.Container(height=4),
                     ft.Text("Центр колбы в мировых координатах",
-                            size=11, color=ft.Colors.WHITE54),
-                    ft.Row(controls=[colba_x_field, colba_y_field], spacing=8),
+                            size=11, color=ft.Colors.WHITE_54),
+                    ft.Row(controls=[colba_x_field, colba_z_field], spacing=8),
                     ft.Container(height=6),
                     ft.Text("Размеры колбы (для проверки границ)",
-                            size=11, color=ft.Colors.WHITE54),
+                            size=11, color=ft.Colors.WHITE_54),
                     ft.Row(controls=[colba_r_field, colba_h_field], spacing=8),
                     ft.Text(
-                        "При Z ниже h движение ограничено кругом радиусом r.",
-                        size=10, color=ft.Colors.WHITE38, italic=True,
+                        "Индикатор колбы показывает зону захвата. Движение XZ разрешено только при поднятой Y.",
+                        size=10, color=ft.Colors.WHITE_38, italic=True,
                     ),
                 ], spacing=2, tight=True),
             ),
@@ -3634,14 +3407,14 @@ async def main(page: ft.Page) -> None:
                         ft.Text("Сетка кристаллов", size=13, weight=ft.FontWeight.W_600),
                     ], spacing=8),
                     ft.Container(height=4),
-                    ft.Text("Размер сетки", size=11, color=ft.Colors.WHITE54),
+                    ft.Text("Размер сетки", size=11, color=ft.Colors.WHITE_54),
                     ft.Row(controls=[grid_rows_field, grid_cols_field], spacing=8),
                     ft.Container(height=6),
-                    ft.Text("Шаг между ячейками", size=11, color=ft.Colors.WHITE54),
+                    ft.Text("Шаг между ячейками", size=11, color=ft.Colors.WHITE_54),
                     ft.Row(controls=[grid_rs_field, grid_cs_field], spacing=8),
                     ft.Text(
-                        "Координаты ячеек: X = столбец × шаг_столб, Y = строка × шаг_строк.",
-                        size=10, color=ft.Colors.WHITE38, italic=True,
+                        "Координаты ячеек: X = столбец × шаг_столб, Z = строка × шаг_строк.",
+                        size=10, color=ft.Colors.WHITE_38, italic=True,
                     ),
                 ], spacing=2, tight=True),
             ),
@@ -3657,18 +3430,18 @@ async def main(page: ft.Page) -> None:
                                 size=13, weight=ft.FontWeight.W_600),
                     ], spacing=8),
                     ft.Container(height=4),
-                    ft.Text("Высоты по оси Z", size=11, color=ft.Colors.WHITE54),
+                    ft.Text("Высоты по оси Y", size=11, color=ft.Colors.WHITE_54),
                     ft.Row(controls=[cycle_pickup_field, cycle_safe_field], spacing=8),
                     ft.Container(height=6),
-                    ft.Text("Тайминги", size=11, color=ft.Colors.WHITE54),
+                    ft.Text("Тайминги", size=11, color=ft.Colors.WHITE_54),
                     ft.Row(controls=[cycle_dwell_field, cycle_search_field], spacing=8),
                     ft.Container(height=6),
                     cycle_align_switch,
                     ft.Text(
                         "Цикл: вернуться в стартовую точку → поиск кристалла → "
-                        "подъезд → (поворот A) → Z↓ имитация захвата → "
-                        "переезд к слоту сетки → Z↓ имитация выкладки → следующий слот.",
-                        size=10, color=ft.Colors.WHITE38, italic=True,
+                        "подъезд → (поворот A) → Y↓ вакуум вкл. → Y↑ → "
+                        "переезд к слоту сетки → Y↓ вакуум выкл. → Y↑ → следующий слот.",
+                        size=10, color=ft.Colors.WHITE_38, italic=True,
                     ),
                 ], spacing=2, tight=True),
             ),
@@ -3682,7 +3455,7 @@ async def main(page: ft.Page) -> None:
                         ft.Icon(ft.Icons.AUTO_FIX_HIGH, size=18, color=ft.Colors.BLUE_200),
                         ft.Text("Нейро-моды", size=13, weight=ft.FontWeight.W_600),
                     ], spacing=8),
-                    ft.Divider(height=6, color=ft.Colors.WHITE10),
+                    ft.Divider(height=6, color=ft.Colors.WHITE_10),
                     *mod_rows,
                 ], spacing=6, tight=True),
             ),
@@ -3709,7 +3482,7 @@ async def main(page: ft.Page) -> None:
 
     settings_btn = ft.IconButton(
         icon=ft.Icons.SETTINGS, tooltip="Настройки приложения",
-        icon_color=ft.Colors.WHITE70, icon_size=22,
+        icon_color=ft.Colors.WHITE_70, icon_size=22,
         on_click=on_settings,
     )
 
@@ -3736,29 +3509,25 @@ async def main(page: ft.Page) -> None:
         ),
     )
 
-    _raw_cfg = {}
-    try:
-        with open(CONFIG_PATH, "r", encoding="utf-8") as _fp:
-            _raw_cfg = json.load(_fp)
-    except Exception:
-        pass
+    _raw_cfg = copy.deepcopy(_raw_boot)
     _app_version = _raw_cfg.get("app", {}).get("version", "")
 
     def _show_hotkeys(e=None) -> None:
+        """Открывает справку по горячим клавишам."""
         rows = []
         for label, key in HOTKEYS:
             if not label and not key:
-                rows.append(ft.Divider(height=8, color=ft.Colors.WHITE10))
+                rows.append(ft.Divider(height=8, color=ft.Colors.WHITE_10))
                 continue
             rows.append(
                 ft.Row(controls=[
-                    ft.Text(label, size=13, width=200, color=ft.Colors.WHITE70),
+                    ft.Text(label, size=13, width=200, color=ft.Colors.WHITE_70),
                     ft.Container(
                         content=ft.Text(key, size=12, weight=ft.FontWeight.W_600),
                         padding=ft.Padding.symmetric(horizontal=8, vertical=2),
                         border_radius=4,
                         bgcolor=ft.Colors.with_opacity(0.1, ft.Colors.WHITE),
-                        border=ft.Border.all(1, ft.Colors.WHITE24),
+                        border=ft.Border.all(1, ft.Colors.WHITE_24),
                     ),
                 ], spacing=12, alignment=ft.MainAxisAlignment.SPACE_BETWEEN)
             )
@@ -3776,12 +3545,12 @@ async def main(page: ft.Page) -> None:
 
     hotkey_btn = ft.IconButton(
         icon=ft.Icons.HELP_OUTLINE, tooltip="Горячие клавиши (?)",
-        icon_color=ft.Colors.WHITE38, icon_size=18,
+        icon_color=ft.Colors.WHITE_38, icon_size=18,
         on_click=_show_hotkeys,
     )
 
     version_label = ft.Text(
-        _app_version, size=11, color=ft.Colors.WHITE38,
+        _app_version, size=11, color=ft.Colors.WHITE_38,
         italic=True, weight=ft.FontWeight.W_500,
     )
 
@@ -3791,15 +3560,15 @@ async def main(page: ft.Page) -> None:
         content=ft.Row(
             controls=[
                 status_state,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 status_fps,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 status_source,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 status_mods,
                 ft.Container(expand=True),
                 hotkey_btn,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 version_label,
             ],
             spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -3822,23 +3591,23 @@ async def main(page: ft.Page) -> None:
     playback_bar = ft.Container(
         height=48,
         bgcolor=ft.Colors.with_opacity(0.5, ft.Colors.BLACK),
-        border=ft.Border.only(top=ft.BorderSide(1, ft.Colors.WHITE10)),
+        border=ft.Border.only(top=ft.BorderSide(1, ft.Colors.WHITE_10)),
         padding=ft.Padding.symmetric(horizontal=16),
         visible=False,
         content=ft.Row(
             controls=[
                 pause_btn,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 capture_btn,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 pin_btn,
                 ft.Container(expand=True),
                 restart_btn,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 zoom_group,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 machine_btn_wrap,
-                ft.VerticalDivider(width=1, color=ft.Colors.WHITE10),
+                ft.VerticalDivider(width=1, color=ft.Colors.WHITE_10),
                 transform_btn_wrap,
             ],
             spacing=8,
@@ -3866,7 +3635,11 @@ async def main(page: ft.Page) -> None:
         asyncio.ensure_future(_update_file_info(config.source.file.path))
 
     async def _on_keyboard(e: ft.KeyboardEvent) -> None:
+        """Обрабатывает клавиши с приоритетом остановки Escape."""
         k = e.key
+        if k in ("Escape", "Esc"):
+            await _on_stop(e)
+            return
         ctrl = e.ctrl or e.meta
 
         if k == "?" or (k == "/" and e.shift):
@@ -3908,7 +3681,9 @@ async def main(page: ft.Page) -> None:
                 on_toggle_machine(e)
             return
 
-        if machine_panel.visible and _mach_connected[0]:
+        if machine_panel.visible and motion.connected:
+            if busy:
+                return
             if k == "Arrow Left":
                 await _mach_jog("x", -_jog_step[0])
                 return
@@ -3916,16 +3691,16 @@ async def main(page: ft.Page) -> None:
                 await _mach_jog("x", _jog_step[0])
                 return
             if k == "Arrow Up":
-                await _mach_jog("y", _jog_step[0])
-                return
-            if k == "Arrow Down":
-                await _mach_jog("y", -_jog_step[0])
-                return
-            if k == "Page Up":
                 await _mach_jog("z", _jog_step[0])
                 return
-            if k == "Page Down":
+            if k == "Arrow Down":
                 await _mach_jog("z", -_jog_step[0])
+                return
+            if k == "Page Up":
+                await _mach_jog("y", _jog_step[0])
+                return
+            if k == "Page Down":
+                await _mach_jog("y", -_jog_step[0])
                 return
             if k == "Home":
                 await _mach_jog("a", -_jog_step[0])
@@ -3937,13 +3712,23 @@ async def main(page: ft.Page) -> None:
     page.on_keyboard_event = _on_keyboard
 
     async def on_disconnect(e) -> None:
-        engine.stop()
+        """Останавливает оборудование и видео при закрытии сеанса."""
+        cancelled.set()
+        try:
+            await asyncio.to_thread(motion.disconnect)
+        finally:
+            engine.stop()
 
     page.on_disconnect = on_disconnect
     log.info("=== UI ready ===")
 
 
-def _ui_snapshot_from_config(config, available_mods: list[str]) -> dict:
+def _ui_snapshot_from_config(config) -> dict:
+    """Извлекает параметры для сравнения с выбором в интерфейсе.
+
+    Args:
+        config: Настройки запуска.
+    """
     return {
         "type": config.source.type,
         "cam_idx": config.source.camera.index,

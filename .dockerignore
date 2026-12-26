@@ -40,8 +40,7 @@ captures/
 README*
 docs/
 
-# Тесты библиотеки Mach3 (запускаются отдельно)
-__core/__movement/moch3_lib/test.py
+tests/
 
 # Docker-файлы (рекурсивная сборка не нужна)
 Dockerfile

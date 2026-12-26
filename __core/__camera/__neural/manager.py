@@ -1,8 +1,10 @@
+"""Загружает этапы зрения и ограничивает время обработки."""
+
 from __future__ import annotations
 
+import copy
 import importlib
 import logging
-import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
@@ -17,28 +19,34 @@ log = logging.getLogger("neural.manager")
 class _ModWrapper:
     """Обёртка над NeuralMod с измерением времени и обработкой ошибок."""
 
-    __slots__ = ("mod", "name", "isolate", "timeout_s", "_skip_count", "_max_skip")
+    __slots__ = ("mod", "name", "isolate", "timeout_s", "_skip_count", "pending")
 
     def __init__(self, mod: NeuralMod, isolate: bool = False,
                  timeout_s: float = 0.0) -> None:
+        """Запоминает модуль, режим изоляции и таймаут.
+
+        Args:
+            mod: Экземпляр обработчика.
+            isolate: Запуск в рабочем потоке.
+            timeout_s: Время ожидания в секундах, ноль отключает ограничение.
+        """
         self.mod = mod
         self.name = mod.name
         self.isolate = isolate
         self.timeout_s = timeout_s
         self._skip_count = 0
-        self._max_skip = 30
+        self.pending = None
 
     def is_circuit_broken(self) -> bool:
-        """True если мод временно отключён из-за повторных ошибок."""
-        return self._skip_count >= self._max_skip
-
-    def trip(self) -> None:
-        self._skip_count = self._max_skip
+        """Возвращает признак паузы после исключения модуля."""
+        return self._skip_count > 0
 
     def reset_circuit(self) -> None:
+        """Снимает паузу после успешной обработки."""
         self._skip_count = 0
 
     def half_open(self) -> bool:
+        """Отсчитывает кадры до повторной попытки."""
         if self._skip_count > 0:
             self._skip_count -= 1
         return self._skip_count == 0
@@ -52,6 +60,12 @@ class NeuralManager:
     """
 
     def __init__(self, mod_names: list[str], *, executor_workers: int = 2) -> None:
+        """Загружает модули в заданном порядке и создаёт счётчики.
+
+        Args:
+            mod_names: Упорядоченные имена модулей.
+            executor_workers: Размер пула обработки.
+        """
         self._mods: list[_ModWrapper] = []
         self._mod_lock = threading.RLock()
         self._metrics = PipelineMetrics()
@@ -66,10 +80,12 @@ class NeuralManager:
 
     @property
     def metrics(self) -> PipelineMetrics:
+        """Возвращает накопленные метрики конвейера."""
         return self._metrics
 
     @property
     def loaded_mod_names(self) -> list[str]:
+        """Возвращает имена модулей в порядке выполнения."""
         with self._mod_lock:
             return [w.name for w in self._mods]
 
@@ -78,6 +94,11 @@ class NeuralManager:
         """Включить изоляцию мода (выполнение в отдельном потоке с таймаутом).
 
         Полезно для тяжёлых модов, чтобы зависание одного не вешало пайплайн.
+
+        Args:
+            mod_name: Имя зарегистрированного модуля.
+            isolate: Запуск в рабочем потоке.
+            timeout_s: Время ожидания в секундах, ноль отключает ограничение.
         """
         with self._mod_lock:
             for w in self._mods:
@@ -95,16 +116,25 @@ class NeuralManager:
         return False
 
     def apply(self, frame: Any, context: FrameContext) -> Any:
+        """Передаёт кадр через активные модули и измеряет общее время.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            context: Общий контекст текущего кадра.
+
+        Returns:
+            Кадр после обработки. Результаты доступны в context.shared.
+        """
         if self._closed:
             return frame
         out = frame
         t_pipe_start = time.perf_counter()
         with self._mod_lock:
             wrappers = list(self._mods)
+        context.shared["_nearest_active"] = any(w.name == "__particle_centers_nearest" for w in wrappers)
         for w in wrappers:
-            if w.is_circuit_broken():
-                if not w.half_open():
-                    continue
+            if w.is_circuit_broken() and not w.half_open():
+                continue
             out = self._apply_one(w, out, context)
         elapsed_ms = (time.perf_counter() - t_pipe_start) * 1000.0
         self._metrics.record_frame(elapsed_ms)
@@ -112,14 +142,28 @@ class NeuralManager:
 
     def _apply_one(self, w: _ModWrapper, frame: Any,
                    context: FrameContext) -> Any:
+        """Применяет один модуль и отбрасывает запоздалый результат.
+
+        Args:
+            w: Обёртка модуля и настройки изоляции.
+            frame: Кадр OpenCV в формате BGR.
+            context: Общий контекст текущего кадра.
+        """
         m = self._metrics.get_or_create(w.name)
         t0 = time.perf_counter()
         try:
             if w.isolate and self._executor is not None:
-                fut = self._executor.submit(w.mod.apply, frame, context)
+                if w.pending is not None and not w.pending.done():
+                    self._metrics.record_drop()
+                    return frame
+                isolated = copy.deepcopy(context)
+                fut = self._executor.submit(w.mod.apply, frame.copy(), isolated)
+                w.pending = fut
                 try:
                     timeout = w.timeout_s if w.timeout_s > 0 else None
                     out = fut.result(timeout=timeout)
+                    context.shared = isolated.shared
+                    context.overlay_line = isolated.overlay_line
                 except FutTimeout:
                     fut.cancel()
                     raise TimeoutError(
@@ -134,13 +178,12 @@ class NeuralManager:
         except Exception as exc:
             m.record_error(str(exc))
             log.warning("mod %s failed: %s", w.name, exc)
-            w._skip_count += 1
-            if w._skip_count >= w._max_skip:
-                log.error("mod %s circuit-broken after %d failures",
-                          w.name, w._skip_count)
+            w._skip_count = 30
+            self._metrics.record_drop()
             return frame
 
     def shutdown(self) -> None:
+        """Отменяет ожидающие задания и закрывает пул потоков."""
         if self._closed:
             return
         self._closed = True
@@ -149,16 +192,23 @@ class NeuralManager:
             self._executor = None
 
     def reset_metrics(self) -> None:
+        """Обнуляет метрики с сохранением списка модулей."""
         self._metrics = PipelineMetrics()
         for w in self._mods:
             self._metrics.get_or_create(w.name)
 
     @staticmethod
     def list_available() -> list[str]:
+        """Возвращает зарегистрированные имена модулей."""
         from .mods import AVAILABLE_MODS
         return list(AVAILABLE_MODS)
 
     def _load_mod(self, mod_name: str) -> NeuralMod:
+        """Импортирует модуль и проверяет реализацию NeuralMod.
+
+        Args:
+            mod_name: Имя зарегистрированного модуля.
+        """
         if not mod_name.startswith("__"):
             raise ValueError(f"Mod name must start with '__': {mod_name}")
 
@@ -183,51 +233,3 @@ class NeuralManager:
             )
 
         return mod_instance
-
-
-class FrameQueueDispatcher:
-    """Очередь кадров с политикой drop-latest при переполнении.
-
-    Используется когда продюсер (камера) быстрее консьюмера (пайплайн).
-    """
-
-    def __init__(self, maxsize: int = 2) -> None:
-        self._q: queue.Queue = queue.Queue(maxsize=max(1, int(maxsize)))
-        self._dropped = 0
-        self._lock = threading.Lock()
-
-    def put_latest(self, item: Any) -> bool:
-        """Положить кадр; если очередь заполнена — выбросить старейший."""
-        try:
-            self._q.put_nowait(item)
-            return True
-        except queue.Full:
-            with self._lock:
-                self._dropped += 1
-            try:
-                self._q.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self._q.put_nowait(item)
-                return True
-            except queue.Full:
-                return False
-
-    def get(self, timeout: float | None = None) -> Any:
-        try:
-            return self._q.get(timeout=timeout)
-        except queue.Empty:
-            return None
-
-    @property
-    def dropped(self) -> int:
-        with self._lock:
-            return self._dropped
-
-    def clear(self) -> None:
-        while True:
-            try:
-                self._q.get_nowait()
-            except queue.Empty:
-                break

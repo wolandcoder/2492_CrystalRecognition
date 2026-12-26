@@ -1,3 +1,5 @@
 opencv-python>=4.9,<5.0
 numpy>=1.26,<3.0
-flet>=0.25
+flet[desktop]==1.2.0
+# Pibot — change only this revision when upgrading the controller.
+grbl-core @ git+https://github.com/evgennat/grbl_core_light.git@9976bbee498e927ac1ad91df5178402959b6497f

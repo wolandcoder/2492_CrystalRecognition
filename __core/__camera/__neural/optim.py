@@ -3,8 +3,7 @@
 Предоставляет:
 - ``profile()`` — декоратор для замера времени выполнения метода.
 - ``KernelCache`` — кэш морфологических ядер (cv2.getStructuringElement дорогой).
-- ``GrayscaleCache`` — переиспользование преобразования BGR→Gray в рамках одного кадра.
-- ``MetricsCollector`` — глобальный сборщик метрик для CLI ``main.py metrics``.
+- ``get_profiler()`` — глобальный сборщик метрик для CLI ``main.py metrics``.
 """
 from __future__ import annotations
 
@@ -12,10 +11,9 @@ import logging
 import threading
 import time
 from collections import OrderedDict, deque
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import wraps
-from typing import Any, Callable, Deque, Iterator
+from typing import Callable, Deque
 
 import cv2
 import numpy as np
@@ -25,18 +23,25 @@ log = logging.getLogger("optim")
 
 @dataclass
 class _ProfileEntry:
+    """Окно длительностей и накопленная статистика функции."""
     name: str
     samples: Deque[float] = field(default_factory=lambda: deque(maxlen=120))
     total_ms: float = 0.0
     calls: int = 0
 
     def record(self, elapsed_ms: float) -> None:
+        """Добавляет замер в статистику функции.
+
+        Args:
+            elapsed_ms: Длительность вызова в миллисекундах.
+        """
         self.samples.append(elapsed_ms)
         self.total_ms += elapsed_ms
         self.calls += 1
 
     @property
     def avg_ms(self) -> float:
+        """Возвращает среднее время вызова в миллисекундах."""
         if not self.samples:
             return 0.0
         return sum(self.samples) / len(self.samples)
@@ -46,18 +51,31 @@ class _Profiler:
     """Глобальный профилировщик. Потокобезопасный."""
 
     def __init__(self) -> None:
+        """Создаёт потокобезопасное хранилище замеров."""
         self._entries: dict[str, _ProfileEntry] = {}
         self._lock = threading.RLock()
         self._enabled = False
 
     def enable(self, on: bool = True) -> None:
+        """Включает или отключает сбор замеров.
+
+        Args:
+            on: Требуемое состояние.
+        """
         self._enabled = bool(on)
 
     @property
     def enabled(self) -> bool:
+        """Возвращает текущий режим профилирования."""
         return self._enabled
 
     def record(self, name: str, elapsed_ms: float) -> None:
+        """Записывает длительность вызова по имени.
+
+        Args:
+            name: Имя в реестре.
+            elapsed_ms: Длительность вызова в миллисекундах.
+        """
         with self._lock:
             entry = self._entries.get(name)
             if entry is None:
@@ -66,6 +84,7 @@ class _Profiler:
             entry.record(elapsed_ms)
 
     def report(self) -> list[dict]:
+        """Сортирует функции по суммарному времени."""
         with self._lock:
             rows = [
                 {
@@ -80,6 +99,7 @@ class _Profiler:
         return rows
 
     def reset(self) -> None:
+        """Сбрасывает накопленные замеры."""
         with self._lock:
             self._entries.clear()
 
@@ -88,6 +108,7 @@ _PROFILER = _Profiler()
 
 
 def get_profiler() -> _Profiler:
+    """Возвращает общий профилировщик процесса."""
     return _PROFILER
 
 
@@ -96,12 +117,26 @@ def profile(name: str | None = None) -> Callable:
 
     Включается/выключается через ``get_profiler().enable(True)``.
     Когда выключен — нулевой оверхед.
+
+    Args:
+        name: Имя в реестре.
     """
     def decorator(fn: Callable) -> Callable:
+        """Привязывает метку измерения к функции.
+
+        Args:
+            fn: Вызываемая функция.
+        """
         label = name or f"{fn.__module__}.{fn.__qualname__}"
 
         @wraps(fn)
         def wrapper(*args, **kwargs):
+            """Измеряет вызов без изменения результата или исключения.
+
+            Args:
+                args: Позиционные аргументы вызова.
+                kwargs: Именованные аргументы вызова.
+            """
             if not _PROFILER.enabled:
                 return fn(*args, **kwargs)
             t0 = time.perf_counter()
@@ -116,20 +151,6 @@ def profile(name: str | None = None) -> Callable:
     return decorator
 
 
-@contextmanager
-def profile_block(name: str) -> Iterator[None]:
-    """Контекстный менеджер для замера произвольного блока кода."""
-    if not _PROFILER.enabled:
-        yield
-        return
-    t0 = time.perf_counter()
-    try:
-        yield
-    finally:
-        elapsed = (time.perf_counter() - t0) * 1000.0
-        _PROFILER.record(name, elapsed)
-
-
 class KernelCache:
     """LRU-кэш морфологических ядер OpenCV.
 
@@ -138,6 +159,11 @@ class KernelCache:
     """
 
     def __init__(self, max_size: int = 32) -> None:
+        """Устанавливает вместимость кэша ядер OpenCV.
+
+        Args:
+            max_size: Максимальное число ядер.
+        """
         self._cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
         self._max_size = max(4, int(max_size))
         self._lock = threading.RLock()
@@ -145,6 +171,12 @@ class KernelCache:
         self._misses = 0
 
     def get(self, shape: int, ksize: tuple[int, int]) -> np.ndarray:
+        """Находит ядро по форме и размеру либо создаёт его.
+
+        Args:
+            shape: Код формы ядра OpenCV.
+            ksize: Размер ядра в пикселях.
+        """
         key = (int(shape), int(ksize[0]), int(ksize[1]))
         with self._lock:
             kernel = self._cache.get(key)
@@ -160,6 +192,7 @@ class KernelCache:
             return kernel
 
     def stats(self) -> dict:
+        """Возвращает размер кэша и долю попаданий."""
         with self._lock:
             total = self._hits + self._misses
             return {
@@ -174,30 +207,10 @@ _KERNEL_CACHE = KernelCache()
 
 
 def get_kernel(shape: int, ksize: tuple[int, int]) -> np.ndarray:
-    """Получить морфологическое ядро из кэша."""
-    return _KERNEL_CACHE.get(shape, ksize)
+    """Получить морфологическое ядро из кэша.
 
-
-class GrayscaleCache:
-    """Кэш перевода BGR→Gray для одного кадра.
-
-    Несколько модов делают cv2.cvtColor(frame, COLOR_BGR2GRAY) подряд,
-    что дублирует вычисления. Привязывается к id(frame).
+    Args:
+        shape: Код формы ядра OpenCV.
+        ksize: Размер ядра в пикселях.
     """
-
-    def __init__(self) -> None:
-        self._frame_id: int | None = None
-        self._gray: np.ndarray | None = None
-
-    def get(self, frame: np.ndarray) -> np.ndarray:
-        fid = id(frame)
-        if self._frame_id == fid and self._gray is not None:
-            return self._gray
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        self._frame_id = fid
-        self._gray = gray
-        return gray
-
-    def invalidate(self) -> None:
-        self._frame_id = None
-        self._gray = None
+    return _KERNEL_CACHE.get(shape, ksize)

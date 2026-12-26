@@ -1,3 +1,4 @@
+"""Реестр этапов зрения в порядке зависимостей."""
 AVAILABLE_MODS = [
     "__hud_info",
     "__particle_centers",

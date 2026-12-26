@@ -1,3 +1,5 @@
+"""Выбирает цель по закреплённому треку или расстоянию до центра."""
+
 from __future__ import annotations
 
 import math
@@ -12,19 +14,12 @@ class Mod(NeuralMod):
     """Выделяет ближайший к центру камеры элемент-верхушку (side == 'top').
 
     Зависит от ``__particle_centers`` (читает ``context.shared["particle_centers"]``).
-    Может использовать ``particle_grid`` настройки для перевода px → world.
+    Получает координаты в мм из particle_world по идентификатору трека.
     """
 
     name = "__particle_centers_nearest"
 
     FONT = cv2.FONT_HERSHEY_SIMPLEX
-
-    SCALE_X: float = 0.1
-    SCALE_Y: float = 0.1
-    UNIT: str = "mm"
-    ORIGIN_OFFSET_X: float = 0.0
-    ORIGIN_OFFSET_Y: float = 0.0
-    INVERT_Y: bool = True
 
     COLOR_HIGHLIGHT: tuple = (0, 255, 100)
     COLOR_LINE: tuple = (0, 220, 0)
@@ -35,14 +30,24 @@ class Mod(NeuralMod):
     LABEL_THICKNESS: int = 1
 
     def __init__(self) -> None:
+        """Откладывает чтение цветов до первого кадра."""
         self._cfg_loaded = False
 
     def apply(self, frame: object, context: FrameContext) -> object:
+        """Выбирает трек и связывает его с координатами сетки по tid.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            context: Общий контекст текущего кадра.
+
+        Returns:
+            Кадр после обработки. Результаты доступны в context.shared.
+        """
         if not self._cfg_loaded:
             self._load_cfg()
             self._cfg_loaded = True
 
-        context.shared["_nearest_active"] = True
+        context.shared.pop("particle_nearest", None)
 
         particles = context.shared.get("particle_centers")
         if not particles:
@@ -63,6 +68,8 @@ class Mod(NeuralMod):
                     best = p
                     break
 
+        if pinned_tid is not None and best is None:
+            return frame
         if best is None:
             tops = [p for p in particles if p.get("side") == "top"]
             if not tops:
@@ -72,28 +79,24 @@ class Mod(NeuralMod):
                 key=lambda p: (p["cx"] - cx_cam) ** 2 + (p["cy"] - cy_cam) ** 2,
             )
 
+        world = next((w for w in context.shared.get("particle_world", ())
+                      if w["tid"] == best["tid"]), None)
+        if not world:
+            return frame
+        wx, wy = world["x"], world["y"]
         if pinned_tid is None:
-            self._draw(frame, best, cx_cam, cy_cam)
-
-        wx, wy = self._px_to_world(best["cx"], best["cy"], cx_cam, cy_cam)
+            self._draw(frame, best, cx_cam, cy_cam, world)
         dist_px = math.hypot(best["cx"] - cx_cam, best["cy"] - cy_cam)
         dist_w = math.hypot(wx, wy)
-        bearing = math.degrees(math.atan2(
-            -(best["cy"] - cy_cam) if self.INVERT_Y else (best["cy"] - cy_cam),
-            best["cx"] - cx_cam,
-        ))
-
+        bearing = math.degrees(math.atan2(wy, wx))
         context.shared["particle_nearest"] = {
-            "tid": best["tid"],
-            "px_x": best["cx"], "px_y": best["cy"],
-            "x": round(wx, 2), "y": round(wy, 2),
-            "w": round(best["w"] * self.SCALE_X, 2),
-            "h": round(best["h"] * self.SCALE_Y, 2),
+            **world, "px_x": best["cx"], "px_y": best["cy"],
+            "stable": (not best.get("predicted", True) and best.get("misses", 0) == 0
+                       and best.get("stability", 0) >= 0.5 and not (pin_info or {}).get("just_lost")),
             "angle": best["angle"],
             "bearing_deg": round(bearing, 1),
             "dist": round(dist_w, 2),
             "dist_px": round(dist_px, 1),
-            "unit": self.UNIT,
             "side": best["side"],
         }
 
@@ -101,8 +104,17 @@ class Mod(NeuralMod):
 
     def _draw(
         self, frame: np.ndarray, p: dict,
-        cx_cam: float, cy_cam: float,
+        cx_cam: float, cy_cam: float, world: dict,
     ) -> None:
+        """Отмечает цель, её наклон, расстояние и направление.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            p: Данные частицы в пикселях.
+            cx_cam: Абсцисса оптического центра.
+            cy_cam: Ордината оптического центра.
+            world: Результат проекции выбранного трека.
+        """
         px, py = int(p["cx"]), int(p["cy"])
         icx, icy = int(cx_cam), int(cy_cam)
 
@@ -132,16 +144,12 @@ class Mod(NeuralMod):
                  (int(p["cx"] + dx2), int(p["cy"] + dy2)),
                  self.COLOR_HIGHLIGHT, 1, cv2.LINE_AA)
 
-        wx, wy = self._px_to_world(p["cx"], p["cy"], cx_cam, cy_cam)
+        wx, wy = world["x"], world["y"]
         dist_w = math.hypot(wx, wy)
-        bearing = math.degrees(math.atan2(
-            -(p["cy"] - cy_cam) if self.INVERT_Y else (p["cy"] - cy_cam),
-            p["cx"] - cx_cam,
-        ))
-
+        bearing = math.degrees(math.atan2(wy, wx))
         lines = [
-            f"XY: ({wx:+.1f}, {wy:+.1f}) {self.UNIT}",
-            f"dist: {dist_w:.1f} {self.UNIT}",
+            f"XY: ({wx:+.1f}, {wy:+.1f}) {world['unit']}",
+            f"dist: {dist_w:.1f} {world['unit']}",
             f"bearing: {bearing:+.1f} deg",
             f"tilt: {p['angle']:.1f} deg",
         ]
@@ -163,17 +171,8 @@ class Mod(NeuralMod):
             )
             ty -= th + 6
 
-    def _px_to_world(
-        self, px_x: float, px_y: float,
-        cx_frame: float, cy_frame: float,
-    ) -> tuple[float, float]:
-        dx = (px_x - cx_frame) * self.SCALE_X + self.ORIGIN_OFFSET_X
-        dy = (px_y - cy_frame) * self.SCALE_Y + self.ORIGIN_OFFSET_Y
-        if self.INVERT_Y:
-            dy = -dy
-        return dx, dy
-
     def _load_cfg(self) -> None:
+        """Читает цвета и размеры подписей цели."""
         try:
             import json
             from pathlib import Path
@@ -183,20 +182,6 @@ class Mod(NeuralMod):
             raw = json.loads(p.read_text("utf-8"))
         except Exception:
             return
-
-        grid_cfg = raw.get("particle_grid", {})
-        for k, attr in {
-            "scale_x": "SCALE_X", "scale_y": "SCALE_Y",
-            "origin_offset_x": "ORIGIN_OFFSET_X",
-            "origin_offset_y": "ORIGIN_OFFSET_Y",
-        }.items():
-            if k in grid_cfg:
-                setattr(self, attr, float(grid_cfg[k]))
-
-        if "unit" in grid_cfg:
-            self.UNIT = str(grid_cfg["unit"])
-        if "invert_y" in grid_cfg:
-            self.INVERT_Y = bool(grid_cfg["invert_y"])
 
         nearest_cfg = raw.get("particle_nearest", {})
         for k, attr in {

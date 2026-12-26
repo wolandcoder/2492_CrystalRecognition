@@ -53,3 +53,6 @@ package-lock.json
 
 # Добавлено из HSE
 assets/
+
+# Измеренные пределы конкретного станка
+machine_limits.json

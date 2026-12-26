@@ -1,3 +1,5 @@
+"""Переводит центры из пикселей в координаты стола."""
+
 from __future__ import annotations
 
 import cv2
@@ -46,6 +48,7 @@ class Mod(NeuralMod):
     TICK_LENGTH: int = 4
 
     def __init__(self) -> None:
+        """Инициализирует линейную модель до чтения калибровки."""
         self._cfg_loaded = False
         self._calibration: CalibrationResult | None = None
         self._use_perspective = False
@@ -60,13 +63,24 @@ class Mod(NeuralMod):
                 self._calibration = cal
                 self._use_perspective = True
                 return True
+            self._calibration = None
             self._use_perspective = False
             return False
         except Exception:
+            self._calibration = None
             self._use_perspective = False
             return False
 
     def apply(self, frame: object, context: FrameContext) -> object:
+        """Рисует сетку и публикует координаты по идентификатору трека.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            context: Общий контекст текущего кадра.
+
+        Returns:
+            Кадр после обработки. Результаты доступны в context.shared.
+        """
         if not self._cfg_loaded:
             self._load_cfg(context)
             self._cfg_loaded = True
@@ -80,7 +94,7 @@ class Mod(NeuralMod):
         h, w = frame.shape[:2]
         cx_frame, cy_frame = w / 2.0, h / 2.0
 
-        eff_step = self._effective_grid_step(w)
+        eff_step = self._effective_grid_step()
         self._draw_grid(frame, w, h, cx_frame, cy_frame, eff_step)
         self._draw_axes(frame, w, h, cx_frame, cy_frame)
         self._draw_ticks(frame, w, h, cx_frame, cy_frame, eff_step)
@@ -97,23 +111,22 @@ class Mod(NeuralMod):
         return frame
 
     def _load_cfg(self, context: FrameContext) -> None:
-        cfg: dict = {}
-        try:
-            import json
-            from pathlib import Path
-            p = Path(__file__).resolve().parents[4] / "config.json"
-            if p.exists():
-                raw = json.loads(p.read_text("utf-8"))
-                cfg = raw.get("particle_grid", {})
-                cal = load_calibration(p)
-                if cal is not None:
-                    self._calibration = cal
-                    self._use_perspective = True
-        except Exception:
-            pass
+        """Читает масштаб, оформление и активную гомографию.
 
-        if not cfg:
-            return
+        Args:
+            context: Общий контекст текущего кадра.
+        """
+        import json
+        from pathlib import Path
+        path = Path(__file__).resolve().parents[4] / "config.json"
+        cfg = json.loads(path.read_text("utf-8"))["particle_grid"]
+        self._calibration = load_calibration(path)
+        self._use_perspective = self._calibration is not None
+        if cfg.get("use_perspective") and not self._use_perspective:
+            raise ValueError("Повреждена перспективная калибровка")
+        for key in ("scale_x", "scale_y", "grid_step"):
+            if not 0 < float(cfg[key]) < float("inf"):
+                raise ValueError(key)
 
         _f = {
             "scale_x": "SCALE_X", "scale_y": "SCALE_Y",
@@ -156,6 +169,17 @@ class Mod(NeuralMod):
         self, px_x: float, px_y: float,
         cx_frame: float, cy_frame: float,
     ) -> tuple[float, float]:
+        """Проецирует точку линейно или через гомографию.
+
+        Args:
+            px_x: Горизонтальная координата в пикселях.
+            px_y: Вертикальная координата в пикселях.
+            cx_frame: Абсцисса центра кадра в пикселях.
+            cy_frame: Ордината центра кадра в пикселях.
+
+        Returns:
+            Координаты в системе калибровки.
+        """
         if self._use_perspective and self._calibration is not None:
             return PerspectiveCalibrator.apply(
                 self._calibration.matrix, px_x, px_y,
@@ -166,23 +190,19 @@ class Mod(NeuralMod):
             dy = -dy
         return dx, dy
 
-    def _world_to_px(
-        self, wx: float, wy: float,
-        cx_frame: float, cy_frame: float,
-    ) -> tuple[int, int]:
-        if self._use_perspective and self._calibration is not None:
-            px_x, px_y = PerspectiveCalibrator.apply_inverse(
-                self._calibration.inverse_matrix, wx, wy,
-            )
-            return int(round(px_x)), int(round(px_y))
-        dy = -wy if self.INVERT_Y else wy
-        px_x = (wx - self.ORIGIN_OFFSET_X) / self.SCALE_X + cx_frame
-        px_y = (dy - self.ORIGIN_OFFSET_Y) / self.SCALE_Y + cy_frame
-        return int(round(px_x)), int(round(px_y))
-
     def _to_world(
         self, p: dict, cx_frame: float, cy_frame: float,
     ) -> dict:
+        """Вычисляет смещение цели от центра камеры и размеры в мм.
+
+        Args:
+            p: Данные частицы в пикселях.
+            cx_frame: Абсцисса центра кадра в пикселях.
+            cy_frame: Ордината центра кадра в пикселях.
+
+        Returns:
+            Смещение, размеры, сторона и идентификатор трека.
+        """
         wx, wy = self._px_to_world(p["cx"], p["cy"], cx_frame, cy_frame)
         if self._use_perspective and self._calibration is not None:
             wx_r, _ = self._px_to_world(
@@ -202,15 +222,21 @@ class Mod(NeuralMod):
         else:
             ww = p["w"] * self.SCALE_X
             wh = p["h"] * self.SCALE_Y
+        # Гомография задаёт начало на калибровочной мишени. Станку нужен
+        # вектор от оптического центра, а не абсолютная точка мишени.
+        if self._use_perspective:
+            ox, oy = self._px_to_world(cx_frame, cy_frame, cx_frame, cy_frame)
+            wx, wy = wx - ox, wy - oy
         return {
             "tid": p["tid"],
-            "x": round(wx, 2), "y": round(wy, 2),
+            "x": round(wx, 4), "y": round(wy, 4),
             "w": round(ww, 2), "h": round(wh, 2),
             "angle": p["angle"], "side": p["side"],
             "unit": self.UNIT,
         }
 
-    def _effective_grid_step(self, frame_w: int) -> float:
+    def _effective_grid_step(self) -> float:
+        """Подбирает читаемый интервал линий по масштабу."""
         MIN_STEP_PX = 40
         MAX_STEP_PX = 200
         step = self.GRID_STEP
@@ -240,6 +266,16 @@ class Mod(NeuralMod):
         self, frame: np.ndarray, fw: int, fh: int,
         cx: float, cy: float, grid_step: float = 0,
     ) -> None:
+        """Рисует линии сетки с учётом начала координат.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            fw: Ширина кадра в пикселях.
+            fh: Высота кадра в пикселях.
+            cx: Координата центра по горизонтали в пикселях.
+            cy: Координата центра по вертикали в пикселях.
+            grid_step: Интервал сетки в мировых единицах.
+        """
         gs = grid_step if grid_step > 0 else self.GRID_STEP
         step_px = gs / self.SCALE_X
         if step_px < 8:
@@ -266,6 +302,15 @@ class Mod(NeuralMod):
         self, frame: np.ndarray, fw: int, fh: int,
         cx: float, cy: float,
     ) -> None:
+        """Выделяет оси координат на изображении.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            fw: Ширина кадра в пикселях.
+            fh: Высота кадра в пикселях.
+            cx: Координата центра по горизонтали в пикселях.
+            cy: Координата центра по вертикали в пикселях.
+        """
         icx, icy = int(round(cx)), int(round(cy))
         cv2.line(frame, (icx, 0), (icx, fh), self.AXIS_COLOR,
                  int(self.AXIS_THICKNESS), cv2.LINE_AA)
@@ -282,6 +327,16 @@ class Mod(NeuralMod):
         self, frame: np.ndarray, fw: int, fh: int,
         cx: float, cy: float, grid_step: float = 0,
     ) -> None:
+        """Наносит деления и подписи осей.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            fw: Ширина кадра в пикселях.
+            fh: Высота кадра в пикселях.
+            cx: Координата центра по горизонтали в пикселях.
+            cy: Координата центра по вертикали в пикселях.
+            grid_step: Интервал сетки в мировых единицах.
+        """
         gs = grid_step if grid_step > 0 else self.GRID_STEP
         step_px_x = gs / self.SCALE_X
         step_px_y = gs / self.SCALE_Y
@@ -290,6 +345,11 @@ class Mod(NeuralMod):
         icx = int(round(cx))
 
         def _fmt(v: float) -> str:
+            """Форматирует число для деления оси.
+
+            Args:
+                v: Подписываемое значение.
+            """
             av = abs(v)
             if av == 0:
                 return "0"
@@ -350,6 +410,12 @@ class Mod(NeuralMod):
     def _draw_scale_badge(
         self, frame: np.ndarray, eff_step: float,
     ) -> None:
+        """Рисует масштабный отрезок с единицами длины.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            eff_step: Выбранный интервал сетки.
+        """
         fh, fw = frame.shape[:2]
         bar_world = eff_step
         bar_px = int(round(bar_world / self.SCALE_X))
@@ -394,6 +460,11 @@ class Mod(NeuralMod):
 
     @staticmethod
     def _fmt_coord(v: float) -> str:
+        """Форматирует координату для подписи объекта.
+
+        Args:
+            v: Подписываемое значение.
+        """
         av = abs(v)
         if av == 0:
             return "0"
@@ -409,6 +480,14 @@ class Mod(NeuralMod):
         self, frame: np.ndarray, particles: list[dict],
         cx_frame: float, cy_frame: float,
     ) -> None:
+        """Подписывает координаты найденных частиц.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            particles: Частицы текущего кадра.
+            cx_frame: Абсцисса центра кадра в пикселях.
+            cy_frame: Ордината центра кадра в пикселях.
+        """
         for p in particles:
             wx, wy = self._px_to_world(p["cx"], p["cy"], cx_frame, cy_frame)
             label = f"({self._fmt_coord(wx)}, {self._fmt_coord(wy)})"

@@ -1,3 +1,5 @@
+"""Выделяет кристаллы и сопоставляет наблюдения между кадрами."""
+
 from __future__ import annotations
 
 import math
@@ -7,14 +9,11 @@ import cv2
 import numpy as np
 
 from ..base import FrameContext, NeuralMod
-from ..optim import GrayscaleCache, get_kernel, profile
+from ..optim import get_kernel, profile
 
-
-                                                           
-                   
-                                                           
 
 class _Det:
+    """Геометрия и достоверность одной детекции."""
     __slots__ = ("cx", "cy", "w", "h", "angle", "area", "score", "kind", "top_conf")
 
     def __init__(
@@ -22,6 +21,19 @@ class _Det:
         angle: float, area: float, score: float,
         kind: str, top_conf: float,
     ) -> None:
+        """Сохраняет геометрию, сторону и оценку кандидата.
+
+        Args:
+            cx: Координата центра по горизонтали в пикселях.
+            cy: Координата центра по вертикали в пикселях.
+            w: Ширина объекта в пикселях.
+            h: Высота объекта в пикселях.
+            angle: Угол в градусах.
+            area: Площадь контура в пикселях².
+            score: Оценка качества детекции.
+            kind: Сторона кристалла.
+            top_conf: Оценка уверенности для верхней стороны.
+        """
         self.cx = cx
         self.cy = cy
         self.w = w
@@ -34,6 +46,7 @@ class _Det:
 
 
 class _Track:
+    """Состояние частицы между кадрами."""
     SIDE_EMA = 0.08
     HYST_BAND = 0.12
 
@@ -44,7 +57,7 @@ class _Track:
 
     __slots__ = (
         "tid", "cx", "cy", "w", "h", "angle", "kind",
-        "hits", "misses", "age", "confirmed",
+        "hits", "misses", "confirmed",
         "_sin2", "_cos2", "_top_ema",
         "_history", "_vx", "_vy", "_predicted",
     )
@@ -52,6 +65,11 @@ class _Track:
     _next_id: int = 0
 
     def __init__(self, det: _Det) -> None:
+        """Создаёт трек из первого наблюдения.
+
+        Args:
+            det: Новое наблюдение кристалла.
+        """
         _Track._next_id += 1
         self.tid = _Track._next_id
         self.cx = det.cx
@@ -66,7 +84,6 @@ class _Track:
         self.kind = det.kind
         self.hits = 1
         self.misses = 0
-        self.age = 1
         self.confirmed = False
         self._history: deque[tuple[float, float]] = deque(
             [(det.cx, det.cy)], maxlen=self.HISTORY_SIZE,
@@ -76,6 +93,12 @@ class _Track:
         self._predicted = False
 
     def update(self, det: _Det, s: float) -> None:
+        """Сглаживает геометрию трека по новому наблюдению.
+
+        Args:
+            det: Новое наблюдение кристалла.
+            s: Коэффициент сглаживания.
+        """
         prev_cx, prev_cy = self.cx, self.cy
         self.cx = s * self.cx + (1 - s) * det.cx
         self.cy = s * self.cy + (1 - s) * det.cy
@@ -104,10 +127,15 @@ class _Track:
 
         self.hits += 1
         self.misses = 0
-        self.age += 1
         self._predicted = False
 
     def _update_velocity(self, prev_cx: float, prev_cy: float) -> None:
+        """Вычисляет скорость по смещению центра за кадр.
+
+        Args:
+            prev_cx: Предыдущая абсцисса центра.
+            prev_cy: Предыдущая ордината центра.
+        """
         vx_inst = self.cx - prev_cx
         vy_inst = self.cy - prev_cy
         beta = 0.4
@@ -115,12 +143,13 @@ class _Track:
         self._vy = (1.0 - beta) * self._vy + beta * vy_inst
 
     def mark_miss(self) -> None:
+        """Регистрирует пропуск и прогнозирует положение."""
         self.misses += 1
-        self.age += 1
         if self.confirmed and self.misses <= self.MAX_PREDICT_FRAMES:
             self._extrapolate()
 
     def _extrapolate(self) -> None:
+        """Смещает центр по затухающей скорости."""
         damping = self.VEL_DAMPING ** self.misses
         pred_cx = self.cx + self._vx * damping
         pred_cy = self.cy + self._vy * damping
@@ -155,81 +184,72 @@ class _Track:
 
     @property
     def is_predicted(self) -> bool:
+        """Показывает, получена ли позиция экстраполяцией."""
         return self._predicted
 
 
 def _rotated_box_pts(cx: float, cy: float, w: float, h: float, angle: float) -> np.ndarray:
+    """Вычисляет четыре вершины повёрнутого прямоугольника.
+
+    Args:
+        cx: Координата центра по горизонтали в пикселях.
+        cy: Координата центра по вертикали в пикселях.
+        w: Ширина объекта в пикселях.
+        h: Высота объекта в пикселях.
+        angle: Угол в градусах.
+    """
     return np.intp(cv2.boxPoints(((cx, cy), (w, h), angle)))
 
 
-                                                           
-      
-                                                           
-
 class Mod(NeuralMod):
+    """Сегментирует кристаллы и сопровождает их между кадрами."""
     name = "__particle_centers"
 
-                     
     WORK_WIDTH = 640
 
-                                                
     MIN_AREA = 55
     MAX_AREA = 10000
     SINGLE_AREA_MAX = 500
     TYPICAL_SINGLE_AREA = 280
     PEAK_MIN_DIST = 7
 
-                               
     MIN_SOLIDITY = 0.42
     MAX_ASPECT = 2.5
     MIN_EXTENT = 0.35
 
-                                           
     MIN_CONTRAST = 14.0
     MAX_INNER_STD = 72.0
 
-                         
     CLAHE_CLIP = 2.5
     CLAHE_GRID = (8, 8)
     BRIGHT_ADAPT_BLOCK = 31
     BRIGHT_ADAPT_C = -8
     BRIGHT_FIXED_THRESH = 145
 
-                   
     CANNY_LO = 40
     CANNY_HI = 130
 
-                                  
     WARM_H_RANGE = (5, 28)
     WARM_S_MIN = 40
     WARM_V_MIN = 50
 
-                                  
     BG_ALPHA = 0.015
     BG_WARMUP = 20
     BG_FG_THRESH = 20
 
-                       
     WS_DIST_FRAC = 0.30
 
-                     
     MATCH_DIST = 50.0
     SMOOTH = 0.55
     CONFIRM_HITS = 3
     HOLD_FRAMES = 14
 
-                 
     NMS_DIST = 14
 
-                                             
-                                                                              
-                                                                             
     TOP_V_MIN = 130
     TOP_S_MAX = 80
     BOTTOM_H_RANGE = (5, 30)
-    BOTTOM_S_MIN = 30
 
-                                                          
     COLOR_TOP = (0, 140, 50)
     COLOR_BOTTOM = (160, 60, 0)
     COLOR_HOLD = (80, 100, 110)
@@ -237,6 +257,7 @@ class Mod(NeuralMod):
     FONT = cv2.FONT_HERSHEY_SIMPLEX
 
     def __init__(self) -> None:
+        """Готовит ядра морфологии, модель фона и список треков."""
         self._clahe = cv2.createCLAHE(
             clipLimit=self.CLAHE_CLIP, tileGridSize=self.CLAHE_GRID,
         )
@@ -248,14 +269,18 @@ class Mod(NeuralMod):
         self._bg: np.ndarray | None = None
         self._bg_n = 0
         self._colors_loaded = False
-        self._gray_cache = GrayscaleCache()
-
-                                                            
-            
-                                                            
 
     @profile("particle_centers.apply")
     def apply(self, frame: object, context: FrameContext) -> object:
+        """Выделяет кристаллы и публикует центры и устойчивые треки.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            context: Общий контекст текущего кадра.
+
+        Returns:
+            Кадр после обработки. Результаты доступны в context.shared.
+        """
         if not self._colors_loaded:
             self._load_colors(context)
             self._colors_loaded = True
@@ -266,11 +291,9 @@ class Mod(NeuralMod):
         small = cv2.resize(frame, (self.WORK_WIDTH, sh), interpolation=cv2.INTER_AREA)
         inv = 1.0 / scale
 
-        gray = self._gray_cache.get(small)
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
         gray_f = gray.astype(np.float32)
         hsv_small = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
-        context.shared["_small_gray"] = gray
-        context.shared["_small_scale"] = scale
 
         self._update_bg(gray_f)
         fg = self._fg_mask(gray_f)
@@ -285,12 +308,11 @@ class Mod(NeuralMod):
         binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, self._kern_e3, iterations=1)
         binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, self._kern_r5, iterations=1)
 
-                                                                       
-                                                                         
+
         eroded = cv2.erode(binary, self._kern_e3, iterations=1)
         dilated = cv2.dilate(eroded, self._kern_e3, iterations=1)
-                                                                             
-                                          
+
+
         contours_check, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         has_big = any(cv2.contourArea(c) > self.SINGLE_AREA_MAX for c in contours_check)
         pre_split = dilated if has_big else binary
@@ -348,11 +370,12 @@ class Mod(NeuralMod):
         ]
         return frame
 
-                                                            
-                
-                                                            
-
     def _update_bg(self, gf: np.ndarray) -> None:
+        """Обновляет модель фона по яркости кадра.
+
+        Args:
+            gf: Яркость кадра в формате float32.
+        """
         if self._bg is None:
             self._bg = gf.copy()
             self._bg_n = 1
@@ -362,6 +385,11 @@ class Mod(NeuralMod):
         cv2.accumulateWeighted(gf, self._bg, a)
 
     def _fg_mask(self, gf: np.ndarray) -> np.ndarray | None:
+        """Выделяет отличия от фона после его инициализации.
+
+        Args:
+            gf: Яркость кадра в формате float32.
+        """
         if self._bg_n < self.BG_WARMUP:
             return None
         diff = cv2.absdiff(gf, self._bg)
@@ -369,11 +397,12 @@ class Mod(NeuralMod):
         m = cv2.dilate(m, self._kern_e7, iterations=3)
         return m
 
-                                                            
-                  
-                                                            
-
     def _bin_bright(self, gray: np.ndarray) -> np.ndarray:
+        """Строит маску светлых участков по двум порогам.
+
+        Args:
+            gray: Одноканальное изображение.
+        """
         norm = self._clahe.apply(gray)
         blur = cv2.GaussianBlur(norm, (5, 5), 0)
 
@@ -393,6 +422,11 @@ class Mod(NeuralMod):
 
     @staticmethod
     def _fill_closed_edges(edges: np.ndarray) -> np.ndarray:
+        """Заполняет замкнутые области бинарных границ.
+
+        Args:
+            edges: Двоичная карта границ.
+        """
         h, w = edges.shape[:2]
         flood = edges.copy()
         mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
@@ -404,18 +438,24 @@ class Mod(NeuralMod):
         return result
 
     def _bin_warm(self, small: np.ndarray) -> np.ndarray:
+        """Выделяет тёплые оттенки нижней стороны кристалла.
+
+        Args:
+            small: Уменьшенный BGR-кадр.
+        """
         hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
         lo = np.array([self.WARM_H_RANGE[0], self.WARM_S_MIN, self.WARM_V_MIN], dtype=np.uint8)
         hi = np.array([self.WARM_H_RANGE[1], 255, 255], dtype=np.uint8)
         m = cv2.inRange(hsv, lo, hi)
         return cv2.morphologyEx(m, cv2.MORPH_CLOSE, self._kern_e3, iterations=1)
 
-                                                            
-                                   
-                                                            
-
     @profile("particle_centers._split_touching")
     def _split_touching(self, binary: np.ndarray) -> np.ndarray:
+        """Разделяет слипшиеся объекты по карте расстояний.
+
+        Args:
+            binary: Бинарная маска кандидатов.
+        """
         contours_raw, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if not contours_raw:
             return binary
@@ -436,6 +476,12 @@ class Mod(NeuralMod):
         return self._kmeans_oversized(result)
 
     def _find_local_peaks(self, dist: np.ndarray, binary: np.ndarray) -> np.ndarray | None:
+        """Ищет маркеры объектов в локальных максимумах.
+
+        Args:
+            dist: Карта расстояний до границы.
+            binary: Бинарная маска кандидатов.
+        """
         d_blur = cv2.GaussianBlur(dist, (5, 5), 0)
         ksize = self.PEAK_MIN_DIST * 2 + 1
         local_max = cv2.dilate(d_blur, np.ones((ksize, ksize), dtype=np.uint8))
@@ -448,6 +494,12 @@ class Mod(NeuralMod):
         return markers
 
     def _split_by_threshold(self, binary: np.ndarray, dist: np.ndarray) -> np.ndarray:
+        """Строит маркеры порогом карты расстояний.
+
+        Args:
+            binary: Бинарная маска кандидатов.
+            dist: Карта расстояний до границы.
+        """
         thresh_val = max(2.0, dist.max() * self.WS_DIST_FRAC)
         _, sure_fg = cv2.threshold(dist, thresh_val, 255, cv2.THRESH_BINARY)
         sure_fg = sure_fg.astype(np.uint8)
@@ -457,6 +509,12 @@ class Mod(NeuralMod):
         return self._watershed_from_seeds(binary, markers)
 
     def _watershed_from_seeds(self, binary: np.ndarray, seed_markers: np.ndarray) -> np.ndarray:
+        """Разделяет маску водоразделом по маркерам.
+
+        Args:
+            binary: Бинарная маска кандидатов.
+            seed_markers: Метки начальных областей.
+        """
         sure_bg = cv2.dilate(binary, self._kern_r5, iterations=2)
         markers = seed_markers.copy().astype(np.int32)
         markers += 1
@@ -472,6 +530,11 @@ class Mod(NeuralMod):
         return out
 
     def _kmeans_oversized(self, binary: np.ndarray) -> np.ndarray:
+        """Делит слишком крупные области методом k-средних.
+
+        Args:
+            binary: Бинарная маска кандидатов.
+        """
         contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         if not contours:
             return binary
@@ -503,12 +566,12 @@ class Mod(NeuralMod):
                 result = cv2.bitwise_or(result, cluster_mask)
         return result
 
-                                                            
-                                  
-                                                            
-
     def _load_colors(self, context: FrameContext) -> None:
-        """Читаем цвета из context.shared['_config'] или используем дефолт."""
+        """Читаем цвета из context.shared['_config'] или используем дефолт.
+
+        Args:
+            context: Общий контекст текущего кадра.
+        """
         cfg = context.shared.get("_particle_cfg")
         if cfg is None:
             try:
@@ -535,6 +598,10 @@ class Mod(NeuralMod):
 
         top  — верхушка: светлая/белая (высокий V, низкий S).
         bottom — низ: бронзовый/тёмный (средний V, заметный S, тёплый H).
+
+        Args:
+            hsv: Изображение в HSV.
+            cnt: Проверяемый контур.
         """
         h, w = hsv.shape[:2]
         x, y, bw, bh = cv2.boundingRect(cnt)
@@ -558,14 +625,13 @@ class Mod(NeuralMod):
         med_s = float(np.median(pixels_s))
         med_h = float(np.median(pixels_h))
 
-                                                            
-                                                             
+
         v_score = np.clip((med_v - 80.0) / (self.TOP_V_MIN - 80.0 + 50.0), 0.0, 1.0)
 
-                                                                         
+
         s_score = np.clip(1.0 - (med_s - 20.0) / (self.TOP_S_MAX + 40.0), 0.0, 1.0)
 
-                                                                             
+
         h_lo, h_hi = self.BOTTOM_H_RANGE
         h_mid = (h_lo + h_hi) / 2.0
         h_half = (h_hi - h_lo) / 2.0 + 5.0
@@ -582,6 +648,17 @@ class Mod(NeuralMod):
         self, cnt: np.ndarray, gray: np.ndarray,
         hsv: np.ndarray, inv: float,
     ) -> _Det | None:
+        """Отбрасывает слабые контуры и восстанавливает исходный масштаб.
+
+        Args:
+            cnt: Проверяемый контур.
+            gray: Одноканальное изображение.
+            hsv: Изображение в HSV.
+            inv: Обратный коэффициент уменьшения.
+
+        Returns:
+            Кандидат в исходном масштабе или None.
+        """
         area = cv2.contourArea(cnt)
         if area < self.MIN_AREA or area > self.MAX_AREA:
             return None
@@ -593,7 +670,7 @@ class Mod(NeuralMod):
             return None
 
         rect = cv2.minAreaRect(cnt)
-        (rcx, rcy), (rw, rh), rangle = rect
+        _, (rw, rh), rangle = rect
         rw, rh = max(rw, 1.0), max(rh, 1.0)
         short, long = min(rw, rh), max(rw, rh)
         if long / short > self.MAX_ASPECT:
@@ -646,6 +723,15 @@ class Mod(NeuralMod):
         gray: np.ndarray, cnt: np.ndarray,
         cx: float, cy: float, size: float,
     ) -> tuple[float, float]:
+        """Измеряет контраст и разброс яркости вокруг контура.
+
+        Args:
+            gray: Одноканальное изображение.
+            cnt: Проверяемый контур.
+            cx: Координата центра по горизонтали в пикселях.
+            cy: Координата центра по вертикали в пикселях.
+            size: Размер анализируемой области.
+        """
         h, w = gray.shape[:2]
         pad = max(10, int(size * 0.8))
         x0 = max(0, int(cx - size - pad))
@@ -668,12 +754,13 @@ class Mod(NeuralMod):
             float(np.std(inner)),
         )
 
-                                                            
-          
-                                                            
-
     @staticmethod
     def _nms(dets: list[_Det]) -> list[_Det]:
+        """Подавляет дублирующие детекции по их оценке.
+
+        Args:
+            dets: Список кандидатов.
+        """
         if len(dets) <= 1:
             return dets
         dets.sort(key=lambda d: -d.score)
@@ -693,12 +780,13 @@ class Mod(NeuralMod):
                     used[j] = True
         return keep
 
-                                                            
-              
-                                                            
-
     @profile("particle_centers._update_tracks")
     def _update_tracks(self, dets: list[_Det]) -> None:
+        """Связывает детекции с треками и удаляет устаревшие.
+
+        Args:
+            dets: Список кандидатов.
+        """
         mt: set[int] = set()
         md: set[int] = set()
         r2 = self.MATCH_DIST ** 2
@@ -727,15 +815,19 @@ class Mod(NeuralMod):
                 self._tracks.append(_Track(dets[di]))
         self._tracks = [t for t in self._tracks if t.misses <= self.HOLD_FRAMES + 4]
 
-                                                            
-                   
-                                                            
-
     def _render(
         self, frame: np.ndarray,
         vis: list[_Track], hold: list[_Track],
         predicted: list[_Track] | None = None,
     ) -> None:
+        """Рисует подтверждённые, удерживаемые и прогнозируемые треки.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            vis: Подтверждённые треки.
+            hold: Временно потерянные треки.
+            predicted: Прогнозируемые треки.
+        """
         for t in vis:
             c = self.COLOR_TOP if t.kind == "top" else self.COLOR_BOTTOM
             self._draw_track(frame, t, c)
@@ -750,7 +842,12 @@ class Mod(NeuralMod):
         )
 
     def _draw_predicted(self, frame: np.ndarray, t: _Track) -> None:
-        """Рисует предсказанный трек пунктирной рамкой."""
+        """Рисует предсказанный трек пунктирной рамкой.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            t: Трек кристалла.
+        """
         box = _rotated_box_pts(t.cx, t.cy, t.w, t.h, t.angle)
         for i in range(4):
             p1 = tuple(box[i])
@@ -761,6 +858,13 @@ class Mod(NeuralMod):
     def _draw_track(
         self, frame: np.ndarray, t: _Track, color: tuple,
     ) -> None:
+        """Рисует границы, центр и идентификатор трека.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            t: Трек кристалла.
+            color: Цвет отрисовки.
+        """
         box = _rotated_box_pts(t.cx, t.cy, t.w, t.h, t.angle)
         cv2.drawContours(frame, [box], 0, color, 2, cv2.LINE_AA)
 
@@ -768,7 +872,7 @@ class Mod(NeuralMod):
         cs, sn = math.cos(rad), math.sin(rad)
         hw, hh = t.w * 0.5, t.h * 0.5
         cx, cy = t.cx, t.cy
-                                        
+
         dx1, dy1 = cs * hw, sn * hw
         cv2.line(
             frame,
@@ -776,7 +880,7 @@ class Mod(NeuralMod):
             (int(cx + dx1), int(cy + dy1)),
             self.COLOR_CENTER, 1, cv2.LINE_AA,
         )
-                                                                 
+
         dx2, dy2 = -sn * hh, cs * hh
         cv2.line(
             frame,

@@ -1,3 +1,5 @@
+"""Собирает длительность обработки, частоту кадров и ошибки."""
+
 from __future__ import annotations
 
 import threading
@@ -23,6 +25,11 @@ class ModMetrics:
     _last_call_ts: float = 0.0
 
     def record(self, elapsed_ms: float) -> None:
+        """Обновляет частоту вызовов и окно из 60 замеров.
+
+        Args:
+            elapsed_ms: Длительность вызова в миллисекундах.
+        """
         self.calls += 1
         self.last_ms = elapsed_ms
         self.max_ms = max(self.max_ms, elapsed_ms)
@@ -37,10 +44,16 @@ class ModMetrics:
         self._last_call_ts = now
 
     def record_error(self, msg: str) -> None:
+        """Сохраняет последнюю ошибку и увеличивает счётчик.
+
+        Args:
+            msg: Текст сообщения.
+        """
         self.errors += 1
         self.last_error = msg
 
     def reset(self) -> None:
+        """Очищает историю замеров модуля."""
         self.last_ms = 0.0
         self.avg_ms = 0.0
         self.max_ms = 0.0
@@ -54,6 +67,7 @@ class ModMetrics:
 
 @dataclass
 class PipelineMetrics:
+    """Счётчики всего конвейера и статистика отдельных модулей."""
     total_frames: int = 0
     dropped_frames: int = 0
     total_ms: float = 0.0
@@ -66,6 +80,11 @@ class PipelineMetrics:
     _last_frame_ts: float = 0.0
 
     def record_frame(self, total_ms: float) -> None:
+        """Обновляет среднюю длительность кадра и сглаженную частоту.
+
+        Args:
+            total_ms: Время обработки кадра в миллисекундах.
+        """
         with self._lock:
             self.total_frames += 1
             self.total_ms = total_ms
@@ -83,10 +102,16 @@ class PipelineMetrics:
             self._last_frame_ts = now
 
     def record_drop(self) -> None:
+        """Учитывает пропуск обработки кадра."""
         with self._lock:
             self.dropped_frames += 1
 
     def get_or_create(self, name: str) -> ModMetrics:
+        """Находит или создаёт счётчики по имени модуля.
+
+        Args:
+            name: Имя в реестре.
+        """
         with self._lock:
             m = self.mods.get(name)
             if m is None:
@@ -95,6 +120,7 @@ class PipelineMetrics:
             return m
 
     def snapshot(self) -> dict:
+        """Формирует сводку метрик для CLI и панели Flet."""
         with self._lock:
             return {
                 "total_frames": self.total_frames,
