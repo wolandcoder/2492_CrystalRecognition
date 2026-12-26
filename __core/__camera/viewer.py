@@ -1,3 +1,5 @@
+"""Отображает обработанное видео в окне OpenCV."""
+
 from __future__ import annotations
 
 import time
@@ -11,10 +13,17 @@ from .video_source import VideoSourceFactory
 
 
 class CameraViewer:
+    """Окно просмотра без управления станком."""
     def __init__(self, config: AppConfig) -> None:
+        """Сохраняет настройки окна и источника.
+
+        Args:
+            config: Настройки запуска.
+        """
         self._config = config
 
     def run(self) -> None:
+        """Показывает кадры до конца потока или нажатия Escape."""
         source = VideoSourceFactory.from_config(self._config)
         window_title = self._config.window.title
         neural = NeuralManager(mod_names=self._config.neural.mods)
@@ -51,11 +60,13 @@ class CameraViewer:
                     frame_height=frame_height,
                     frame_index=frame_index,
                 )
+                frame_ctx.shared["scene_reset"] = result.restarted
                 frame_to_show = neural.apply(result.frame, frame_ctx)
 
                 cv2.imshow(window_title, frame_to_show)
                 if cv2.waitKey(1) & 0xFF == 27:
                     break
         finally:
+            neural.shutdown()
             source.release()
             cv2.destroyAllWindows()

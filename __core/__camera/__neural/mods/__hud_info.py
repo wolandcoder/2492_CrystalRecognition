@@ -1,3 +1,5 @@
+"""Выводит служебную информацию в кадре."""
+
 from __future__ import annotations
 
 import cv2
@@ -6,9 +8,19 @@ from ..base import FrameContext, NeuralMod
 
 
 class Mod(NeuralMod):
+    """Выводит служебные данные видеопотока в кадре."""
     name = "__hud_info"
 
     def apply(self, frame: object, context: FrameContext) -> object:
+        """Рисует частоту кадров, источник и разрешение в свободных строках.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            context: Общий контекст текущего кадра.
+
+        Returns:
+            Кадр после обработки. Результаты доступны в context.shared.
+        """
         block_line = context.reserve_text_lines(lines=2)
         y1 = 28 + block_line * 34
         y2 = y1 + 30

@@ -8,12 +8,12 @@
     }
   },
   "source": {
-    "type": "file",
+    "type": "camera",
     "camera": {
       "index": 0
     },
     "file": {
-      "path": "/Users/woland/Разработка/BOLHOV_ZAVOD/VIDEOS_TESTS/WIN_20260408_11_42_41_Pro.mp4",
+      "path": "",
       "loop": true
     }
   },
@@ -30,6 +30,7 @@
     ]
   },
   "particle_centers": {
+    "profile": "auto",
     "color_top": [
       0,
       140,
@@ -124,17 +125,14 @@
     "trail_length": 30
   },
   "movement": {
-    "mach3_ip": "172.18.164.41",
-    "mach3_port": 5555,
     "vacuum_offset_x": -44.0,
-    "vacuum_offset_y": -6.0,
     "feed_speed": 700,
-    "feed_speed_slow": 200,
+    "feed_speed_slow": 180,
     "colba": {
       "x": 12.0,
-      "y": 48.0,
       "r": 40.0,
-      "h": 10.0
+      "h": 10.0,
+      "z": 48.0
     },
     "grid": {
       "rows": 5,
@@ -143,12 +141,36 @@
       "col_spacing": 2.0
     },
     "cycle": {
-      "pickup_z": -35.0,
-      "safe_z": -10.0,
       "dwell_s": 0.5,
       "align_a": false,
       "search_timeout_s": 5.0,
-      "settle_s": 0.3
-    }
+      "settle_s": 0.3,
+      "pickup_y": -35.0,
+      "safe_y": -10.0
+    },
+    "simulate": true,
+    "hardware_verified": false,
+    "port": "/dev/ttyUSB0",
+    "limits": {
+      "x": [
+        -150,
+        150
+      ],
+      "y": [
+        -37,
+        0
+      ],
+      "z": [
+        -250,
+        250
+      ],
+      "a": [
+        -360,
+        360
+      ]
+    },
+    "vacuum_offset_z": -6.0,
+    "vision_verified": false,
+    "cycle_verified": false
   }
 }

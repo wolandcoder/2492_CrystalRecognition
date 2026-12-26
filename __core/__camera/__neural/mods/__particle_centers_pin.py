@@ -1,3 +1,5 @@
+"""Сопровождает закреплённый оператором кристалл."""
+
 from __future__ import annotations
 
 import math
@@ -10,6 +12,7 @@ from ..base import FrameContext, NeuralMod
 
 
 class Mod(NeuralMod):
+    """Хранит выбранный номер и блокирует захват при разрыве наблюдения."""
 
     name = "__particle_centers_pin"
 
@@ -21,72 +24,49 @@ class Mod(NeuralMod):
     LABEL_FONT_SCALE: float = 0.44
     TRAIL_LENGTH: int = 30
 
-    REACQUIRE_DIST: float = 80.0
-    REACQUIRE_ANGLE_TOL: float = 30.0
-    REACQUIRE_RATIO_TOL: float = 0.4
-    HOLD_FRAMES: int = 18
-
     def __init__(self) -> None:
+        """Подготавливает историю и состояние закрепления."""
         self._cfg_loaded = False
         self._pinned_tid: int | None = None
         self._last_cx: float = 0.0
         self._last_cy: float = 0.0
-        self._last_angle: float = 0.0
-        self._last_side: str = "top"
-        self._last_wh_ratio: float = 1.0
         self._lost_frames: int = 0
         self._trail: deque[tuple[int, int]] = deque(maxlen=30)
 
     def apply(self, frame: object, context: FrameContext) -> object:
+        """Обрабатывает запрос закрепления и обновляет след объекта.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            context: Общий контекст текущего кадра.
+
+        Returns:
+            Кадр после обработки. Результаты доступны в context.shared.
+        """
         if not self._cfg_loaded:
             self._load_cfg()
             self._cfg_loaded = True
             self._trail = deque(maxlen=self.TRAIL_LENGTH)
 
-        pin_req = context.shared.get("_pin_request")
-        if pin_req is not None:
-            if pin_req == 0:
-                if self._pinned_tid is not None:
-                    self._clear_pin()
-            elif pin_req != self._pinned_tid:
-                self._pinned_tid = pin_req
-                self._lost_frames = 0
-                self._trail.clear()
-
-        particles = context.shared.get("particle_centers")
-        if not particles or self._pinned_tid is None:
-            context.shared["particle_pin"] = {
-                "active": False, "tid": None,
-                "cx": 0, "cy": 0, "trail": [], "lost_frames": 0,
-            }
-            return frame
-
-        target = self._find_by_tid(particles, self._pinned_tid)
-
-        if target is None:
-            target = self._reacquire(particles)
-
-        just_lost = False
-        if target is not None:
+        request = context.shared.get("_pin_request", self._pinned_tid)
+        if request != self._pinned_tid:
+            self._pinned_tid = request or None
             self._lost_frames = 0
-            self._pinned_tid = target["tid"]
-            self._last_cx = target["cx"]
-            self._last_cy = target["cy"]
-            self._last_angle = target["angle"]
-            self._last_side = target.get("side", "top")
-            w, h = max(target["w"], 1), max(target["h"], 1)
-            self._last_wh_ratio = w / h
-            self._trail.append((int(target["cx"]), int(target["cy"])))
-            fh, fw = frame.shape[:2]
-            self._draw(frame, target, fw // 2, fh // 2)
-        else:
-            self._lost_frames += 1
-            if self._lost_frames > self.HOLD_FRAMES:
+            self._trail.clear()
+            self._last_cx, self._last_cy = frame.shape[1] // 2, frame.shape[0] // 2
+
+        if self._pinned_tid is not None:
+            particles = context.shared.get("particle_centers") or ()
+            target = next((p for p in particles if p["tid"] == self._pinned_tid), None)
+            # После разрыва наблюдения только оператор может снять блокировку.
+            if (self._lost_frames or context.shared.get("scene_reset") or not target
+                    or target.get("predicted") or target.get("misses")):
+                self._lost_frames += 1
                 self._draw_lost_banner(frame)
-                self._clear_pin()
-                just_lost = True
             else:
-                self._draw_searching(frame)
+                self._last_cx, self._last_cy = target["cx"], target["cy"]
+                self._trail.append((int(self._last_cx), int(self._last_cy)))
+                self._draw(frame, target, frame.shape[1] // 2, frame.shape[0] // 2)
 
         context.shared["particle_pin"] = {
             "active": self._pinned_tid is not None,
@@ -95,49 +75,20 @@ class Mod(NeuralMod):
             "cy": int(self._last_cy),
             "trail": list(self._trail),
             "lost_frames": self._lost_frames,
-            "just_lost": just_lost,
+            "just_lost": self._lost_frames == 1,
+            "blocked": self._lost_frames > 0,
         }
-
         return frame
 
-    def _find_by_tid(self, particles: list[dict], tid: int) -> dict | None:
-        for p in particles:
-            if p.get("tid") == tid:
-                return p
-        return None
-
-    def _reacquire(self, particles: list[dict]) -> dict | None:
-        best, best_score = None, float("inf")
-        for p in particles:
-            dist = math.hypot(p["cx"] - self._last_cx, p["cy"] - self._last_cy)
-            if dist > self.REACQUIRE_DIST:
-                continue
-
-            angle_diff = abs(p["angle"] - self._last_angle)
-            if angle_diff > 180:
-                angle_diff = 360 - angle_diff
-            if angle_diff > self.REACQUIRE_ANGLE_TOL:
-                continue
-
-            w, h = max(p["w"], 1), max(p["h"], 1)
-            ratio = w / h
-            if abs(ratio - self._last_wh_ratio) > self.REACQUIRE_RATIO_TOL:
-                continue
-
-            side_penalty = 0.0 if p.get("side") == self._last_side else 30.0
-            score = dist + angle_diff * 0.5 + side_penalty
-            if score < best_score:
-                best_score = score
-                best = p
-
-        return best
-
-    def _clear_pin(self) -> None:
-        self._pinned_tid = None
-        self._lost_frames = 0
-        self._trail.clear()
-
     def _draw(self, frame: np.ndarray, p: dict, cam_cx: int = 0, cam_cy: int = 0) -> None:
+        """Рисует контур и траекторию закреплённой частицы.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+            p: Данные частицы в пикселях.
+            cam_cx: Абсцисса центра кадра.
+            cam_cy: Ордината центра кадра.
+        """
         cx, cy = int(p["cx"]), int(p["cy"])
         w, h, angle = p["w"], p["h"], p["angle"]
 
@@ -191,30 +142,23 @@ class Mod(NeuralMod):
         cv2.putText(frame, label, (tx, ty), self.FONT, 0.5,
                     self.COLOR_PIN, 1, cv2.LINE_AA)
 
-    def _draw_searching(self, frame: np.ndarray) -> None:
-        cx, cy = int(self._last_cx), int(self._last_cy)
-        r = 20 + self._lost_frames * 2
-        cv2.circle(frame, (cx, cy), r, (0, 180, 255), 1, cv2.LINE_AA)
-        label = f"SEARCH #{self._pinned_tid} ({self._lost_frames})"
-        (tw, th), _ = cv2.getTextSize(label, self.FONT, 0.38, 1)
-        tx, ty = cx - tw // 2, cy - r - 8
-        cv2.rectangle(frame, (tx - 3, ty - th - 3), (tx + tw + 3, ty + 3), (0, 0, 0), -1)
-        cv2.putText(frame, label, (tx, ty), self.FONT, 0.38,
-                    (0, 180, 255), 1, cv2.LINE_AA)
-        if len(self._trail) >= 2:
-            pts = np.array(list(self._trail), dtype=np.int32).reshape(-1, 1, 2)
-            cv2.polylines(frame, [pts], False, (0, 100, 140), 1, cv2.LINE_AA)
-
     def _draw_lost_banner(self, frame: np.ndarray) -> None:
+        """Уведомляет о потере закреплённого объекта.
+
+        Args:
+            frame: Кадр OpenCV в формате BGR.
+        """
         cx, cy = int(self._last_cx), int(self._last_cy)
         label = "PIN LOST"
         (tw, th), _ = cv2.getTextSize(label, self.FONT, 0.6, 2)
-        tx, ty = cx - tw // 2, cy + th // 2
+        tx = max(6, min(cx - tw // 2, frame.shape[1] - tw - 6))
+        ty = max(th + 6, min(cy + th // 2, frame.shape[0] - 6))
         cv2.rectangle(frame, (tx - 6, ty - th - 6), (tx + tw + 6, ty + 6), (0, 0, 80), -1)
         cv2.putText(frame, label, (tx, ty), self.FONT, 0.6,
                     (0, 0, 255), 2, cv2.LINE_AA)
 
     def _load_cfg(self) -> None:
+        """Загружает оформление и длину следа."""
         try:
             import json as _json
             from pathlib import Path

@@ -5,7 +5,7 @@
 2. **Перспективный**: 3x3-матрица гомографии, вычисляется по 4 опорным точкам
    с известными мировыми координатами.
 
-Матрица сохраняется в ``config.json`` → ``particle_grid.perspective_matrix``.
+Матрица сохраняется в ``config.json`` → ``particle_grid.perspective.matrix``.
 """
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ class CalibrationResult:
     points: list[CalibrationPoint] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        """Сериализует гомографию, ошибку и опорные точки."""
         return {
             "matrix": self.matrix.flatten().tolist(),
             "rms_error_mm": float(self.rms_error_mm),
@@ -55,6 +56,11 @@ class CalibrationResult:
 
     @classmethod
     def from_dict(cls, data: dict) -> "CalibrationResult | None":
+        """Восстанавливает матрицу и её обратную из сохранённых данных.
+
+        Args:
+            data: Данные из JSON.
+        """
         try:
             mat = np.asarray(data["matrix"], dtype=np.float64).reshape(3, 3)
             inv = np.linalg.inv(mat)
@@ -86,6 +92,15 @@ class PerspectiveCalibrator:
 
         Использует ``cv2.findHomography`` с RANSAC при >4 точках,
         иначе ``cv2.getPerspectiveTransform``.
+
+        Args:
+            points: Пары координат в пикселях и миллиметрах.
+
+        Returns:
+            Матрица, обратная матрица, опорные точки и RMS в мм.
+
+        Raises:
+            ValueError: Недостаточно точек или матрица вырождена.
         """
         if len(points) < 4:
             raise ValueError(
@@ -109,6 +124,8 @@ class PerspectiveCalibrator:
                 raise ValueError("Не удалось вычислить гомографию")
             mat = mat.astype(np.float64)
 
+        if not np.isfinite(mat).all() or np.linalg.matrix_rank(mat) < 3:
+            raise ValueError("Вырожденная калибровка")
         try:
             inv = np.linalg.inv(mat)
         except np.linalg.LinAlgError as exc:
@@ -128,6 +145,15 @@ class PerspectiveCalibrator:
     @staticmethod
     def _rms_error(matrix: np.ndarray,
                    points: list[CalibrationPoint]) -> float:
+        """Вычисляет среднеквадратичную ошибку проекции в мм.
+
+        Args:
+            matrix: Матрица гомографии 3×3.
+            points: Пары координат в пикселях и миллиметрах.
+
+        Returns:
+            Среднеквадратичная ошибка в мм.
+        """
         if not points:
             return 0.0
         errors = []
@@ -141,24 +167,40 @@ class PerspectiveCalibrator:
     @staticmethod
     def apply(matrix: np.ndarray, px_x: float,
               px_y: float) -> tuple[float, float]:
-        """Px → mm через гомографию."""
+        """Px → mm через гомографию.
+
+        Args:
+            matrix: Матрица гомографии 3×3.
+            px_x: Горизонтальная координата в пикселях.
+            px_y: Вертикальная координата в пикселях.
+        """
         v = matrix @ np.array([px_x, px_y, 1.0])
-        if abs(v[2]) < 1e-12:
-            return 0.0, 0.0
+        if not np.isfinite(v).all() or abs(v[2]) < 1e-12:
+            raise ValueError("Точка не имеет конечной проекции")
         return float(v[0] / v[2]), float(v[1] / v[2])
 
     @staticmethod
     def apply_inverse(inv_matrix: np.ndarray, world_x: float,
                       world_y: float) -> tuple[float, float]:
-        """Mm → px через обратную матрицу."""
+        """Mm → px через обратную матрицу.
+
+        Args:
+            inv_matrix: Обратная матрица гомографии.
+            world_x: Абсцисса в мм.
+            world_y: Ордината в мм.
+        """
         v = inv_matrix @ np.array([world_x, world_y, 1.0])
-        if abs(v[2]) < 1e-12:
-            return 0.0, 0.0
+        if not np.isfinite(v).all() or abs(v[2]) < 1e-12:
+            raise ValueError("Точка не имеет конечной проекции")
         return float(v[0] / v[2]), float(v[1] / v[2])
 
 
 def load_calibration(config_path: Path) -> CalibrationResult | None:
-    """Загрузить сохранённую калибровку из config.json."""
+    """Загрузить сохранённую калибровку из config.json.
+
+    Args:
+        config_path: Путь к общему JSON-файлу.
+    """
     try:
         if not config_path.exists():
             return None
@@ -175,7 +217,13 @@ def load_calibration(config_path: Path) -> CalibrationResult | None:
 
 def save_calibration(config_path: Path, result: CalibrationResult,
                      enable: bool = True) -> bool:
-    """Сохранить калибровку в config.json (раздел particle_grid)."""
+    """Сохранить калибровку в config.json (раздел particle_grid).
+
+    Args:
+        config_path: Путь к общему JSON-файлу.
+        result: Результат калибровки.
+        enable: Признак включения после сохранения.
+    """
     try:
         raw = {}
         if config_path.exists():
@@ -183,6 +231,8 @@ def save_calibration(config_path: Path, result: CalibrationResult,
         cfg = raw.setdefault("particle_grid", {})
         cfg["perspective"] = result.to_dict()
         cfg["use_perspective"] = bool(enable)
+        if "movement" in raw:
+            raw["movement"].update(vision_verified=False, cycle_verified=False)
         config_path.write_text(
             json.dumps(raw, ensure_ascii=False, indent=2),
             "utf-8",
@@ -195,13 +245,19 @@ def save_calibration(config_path: Path, result: CalibrationResult,
 
 
 def disable_calibration(config_path: Path) -> bool:
-    """Отключить перспективную калибровку (оставить матрицу, но не использовать)."""
+    """Отключить перспективную калибровку (оставить матрицу, но не использовать).
+
+    Args:
+        config_path: Путь к общему JSON-файлу.
+    """
     try:
         if not config_path.exists():
             return False
         raw = json.loads(config_path.read_text("utf-8"))
         cfg = raw.setdefault("particle_grid", {})
         cfg["use_perspective"] = False
+        if "movement" in raw:
+            raw["movement"].update(vision_verified=False, cycle_verified=False)
         config_path.write_text(
             json.dumps(raw, ensure_ascii=False, indent=2),
             "utf-8",
@@ -247,7 +303,15 @@ def _build_world_grid(
     cols: int, rows: int, spacing_mm: float, origin_x: float = 0.0,
     origin_y: float = 0.0,
 ) -> list[tuple[float, float]]:
-    """Сгенерировать сетку мировых координат row-major (как cv2 возвращает)."""
+    """Сгенерировать сетку мировых координат row-major (как cv2 возвращает).
+
+    Args:
+        cols: Число столбцов.
+        rows: Число строк.
+        spacing_mm: Шаг эталонной сетки в мм.
+        origin_x: Смещение начала по X в мм.
+        origin_y: Смещение начала по второй оси в мм.
+    """
     return [
         (origin_x + c * spacing_mm, origin_y + r * spacing_mm)
         for r in range(rows)
@@ -261,7 +325,11 @@ def _build_world_grid(
 # детектор; первый успех останавливает перебор.
 
 def _preprocess_variants(frame: np.ndarray) -> list[tuple[str, np.ndarray]]:
-    """Вернуть список (label, gray_image) для перебора детектором."""
+    """Вернуть список (label, gray_image) для перебора детектором.
+
+    Args:
+        frame: Кадр OpenCV в формате BGR.
+    """
     if frame is None or frame.size == 0:
         return []
     if frame.ndim == 3:
@@ -332,6 +400,10 @@ def _try_chessboard(
     Сначала пытаемся современным findChessboardCornersSB (если есть в OpenCV);
     он robust к плохому освещению и не требует CLAHE. Иначе — классический
     findChessboardCorners + cornerSubPix.
+
+    Args:
+        gray: Одноканальное изображение.
+        pattern_size: Число столбцов и строк мишени.
     """
     sb = getattr(cv2, "findChessboardCornersSB", None)
     if sb is not None:
@@ -371,6 +443,13 @@ def detect_chessboard(
     Использует все варианты препроцессинга. ``pattern_size`` — число
     *внутренних* углов (cols, rows). Стандартная доска 10×7 клеток имеет
     ``pattern_size=(9, 6)``.
+
+    Args:
+        frame: Кадр OpenCV в формате BGR.
+        pattern_size: Число столбцов и строк мишени.
+        square_mm: Сторона клетки в мм.
+        origin_x: Смещение начала по X в мм.
+        origin_y: Смещение начала по второй оси в мм.
     """
     variants = _preprocess_variants(frame)
     if not variants:
@@ -420,7 +499,13 @@ def detect_chessboard(
 def _bbox_coverage(
     corners: np.ndarray, image_w: int, image_h: int,
 ) -> float:
-    """Доля площади кадра, занятая bounding box найденного паттерна (0..1)."""
+    """Доля площади кадра, занятая bounding box найденного паттерна (0..1).
+
+    Args:
+        corners: Обнаруженные узлы шаблона.
+        image_w: Ширина изображения в пикселях.
+        image_h: Высота изображения в пикселях.
+    """
     pts = corners.reshape(-1, 2)
     if pts.size == 0 or image_w <= 0 or image_h <= 0:
         return 0.0
@@ -455,6 +540,15 @@ def find_chessboard_any_size(
     Это защищает от ложного срабатывания на подмножестве большего паттерна
     (например, 3×3 в углу 9×6 доски) — такие фрагменты обычно занимают <4%
     кадра и отсеиваются.
+
+    Args:
+        frame: Кадр OpenCV в формате BGR.
+        square_mm: Сторона клетки в мм.
+        candidates: Проверяемые размеры шаблона.
+        origin_x: Смещение начала по X в мм.
+        origin_y: Смещение начала по второй оси в мм.
+        progress: Обработчик прогресса перебора.
+        min_coverage: Минимальная доля площади кадра.
     """
     variants = _preprocess_variants(frame)
     if not variants:
@@ -521,7 +615,13 @@ def find_chessboard_any_size(
 def _try_circles(
     gray: np.ndarray, pattern_size: tuple[int, int], asymmetric: bool,
 ) -> np.ndarray | None:
-    """Попытка детектировать сетку кругов заданного размера."""
+    """Попытка детектировать сетку кругов заданного размера.
+
+    Args:
+        gray: Одноканальное изображение.
+        pattern_size: Число столбцов и строк мишени.
+        asymmetric: Признак асимметричной сетки.
+    """
     flags = (
         cv2.CALIB_CB_ASYMMETRIC_GRID
         if asymmetric
@@ -540,7 +640,17 @@ def _build_circles_points(
     centers: np.ndarray, cols: int, rows: int, spacing_mm: float,
     asymmetric: bool, origin_x: float, origin_y: float,
 ) -> list[CalibrationPoint]:
-    """Построить CalibrationPoint-ы для найденных центров кругов."""
+    """Построить CalibrationPoint-ы для найденных центров кругов.
+
+    Args:
+        centers: Центры кругов в пикселях.
+        cols: Число столбцов.
+        rows: Число строк.
+        spacing_mm: Шаг эталонной сетки в мм.
+        asymmetric: Признак асимметричной сетки.
+        origin_x: Смещение начала по X в мм.
+        origin_y: Смещение начала по второй оси в мм.
+    """
     pts: list[CalibrationPoint] = []
     if asymmetric:
         idx = 0
@@ -580,6 +690,14 @@ def detect_circles_grid(
 
     Поддерживает симметричную и асимметричную раскладку. Использует
     препроцессинг для повышения шансов на детекцию в реальных условиях.
+
+    Args:
+        frame: Кадр OpenCV в формате BGR.
+        pattern_size: Число столбцов и строк мишени.
+        spacing_mm: Шаг эталонной сетки в мм.
+        asymmetric: Признак асимметричной сетки.
+        origin_x: Смещение начала по X в мм.
+        origin_y: Смещение начала по второй оси в мм.
     """
     variants = _preprocess_variants(frame)
     if not variants:
@@ -620,7 +738,18 @@ def find_circles_grid_any_size(
     progress: Callable[[int, int, str], None] | None = None,
     min_coverage: float = _MIN_PATTERN_COVERAGE,
 ) -> AutoDetectResult | None:
-    """Перебор размеров сетки кругов без указания cols/rows."""
+    """Перебор размеров сетки кругов без указания cols/rows.
+
+    Args:
+        frame: Кадр OpenCV в формате BGR.
+        spacing_mm: Шаг эталонной сетки в мм.
+        asymmetric: Признак асимметричной сетки.
+        candidates: Проверяемые размеры шаблона.
+        origin_x: Смещение начала по X в мм.
+        origin_y: Смещение начала по второй оси в мм.
+        progress: Обработчик прогресса перебора.
+        min_coverage: Минимальная доля площади кадра.
+    """
     variants = _preprocess_variants(frame)
     if not variants:
         return None
@@ -679,6 +808,11 @@ def detect_aruco_markers(
     и вернётся None (точки без мировых координат бесполезны для калибровки).
 
     Если в OpenCV не подключён ``cv2.aruco`` (нет opencv-contrib), вернёт None.
+
+    Args:
+        frame: Кадр OpenCV в формате BGR.
+        marker_world_coords: Мировые координаты маркеров по ID.
+        dictionary_id: Идентификатор словаря ArUco.
     """
     if frame is None or frame.size == 0:
         return None
@@ -756,11 +890,29 @@ def auto_detect_pattern(
 
     Параметр ``spacing_mm`` — единственное, что должен знать оператор:
     шаг сетки в миллиметрах. Размер паттерна определяется автоматически.
+
+    Args:
+        frame: Кадр OpenCV в формате BGR.
+        spacing_mm: Шаг эталонной сетки в мм.
+        aruco_world_coords: Координаты маркеров ArUco в мм.
+        progress: Обработчик прогресса перебора.
     """
     def _wrap_progress(stage: str):
+        """Добавляет название этапа к сообщениям прогресса.
+
+        Args:
+            stage: Название этапа поиска.
+        """
         if progress is None:
             return None
         def _cb(idx: int, total: int, label: str) -> None:
+            """Передаёт номер попытки и размер шаблона слушателю.
+
+            Args:
+                idx: Номер попытки.
+                total: Общее число попыток.
+                label: Отображаемая подпись.
+            """
             try:
                 progress(idx, total, f"{stage}: {label}")
             except Exception:

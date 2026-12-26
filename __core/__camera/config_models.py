@@ -1,3 +1,5 @@
+"""Описывает настройки источника, окна и модулей."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -7,17 +9,20 @@ from typing import Any
 
 @dataclass
 class CameraSourceConfig:
+    """Индекс камеры OpenCV."""
     index: int = 0
 
 
 @dataclass
 class FileSourceConfig:
+    """Путь к записи и признак повтора."""
     path: str = ""
     loop: bool = False
 
 
 @dataclass
 class SourceConfig:
+    """Выбор источника изображения."""
     type: str = "camera"
     camera: CameraSourceConfig = field(default_factory=CameraSourceConfig)
     file: FileSourceConfig = field(default_factory=FileSourceConfig)
@@ -25,22 +30,30 @@ class SourceConfig:
 
 @dataclass
 class WindowConfig:
+    """Параметры окна OpenCV."""
     title: str = "Video Viewer"
 
 
 @dataclass
 class NeuralConfig:
+    """Последовательность модулей обработки."""
     mods: list[str] = field(default_factory=list)
 
 
 @dataclass
 class AppConfig:
+    """Настройки просмотра видео и модулей."""
     source: SourceConfig = field(default_factory=SourceConfig)
     window: WindowConfig = field(default_factory=WindowConfig)
     neural: NeuralConfig = field(default_factory=NeuralConfig)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "AppConfig":
+        """Собирает типизированные настройки из разделов JSON.
+
+        Args:
+            data: Данные из JSON.
+        """
         source_data = data.get("source", {})
         camera_data = source_data.get("camera", {})
         file_data = source_data.get("file", {})
@@ -67,6 +80,11 @@ class AppConfig:
         )
 
     def validate(self) -> None:
+        """Проверяет источник видео, индекс камеры и имена модулей.
+
+        Raises:
+            ValueError: Некорректный источник или имя модуля.
+        """
         source_type = self.source.type
         if source_type not in {"camera", "file"}:
             raise ValueError("source.type must be 'camera' or 'file'")

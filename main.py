@@ -1,3 +1,5 @@
+"""Настраивает и запускает обработку видео из командной строки."""
+
 from __future__ import annotations
 
 import argparse
@@ -10,28 +12,61 @@ from __core.__camera.__neural.manager import NeuralManager
 
 
 def _use_colors() -> bool:
+    """Проверяет поддержку цветов терминалом."""
     return os.getenv("NO_COLOR") is None and os.getenv("TERM") != "dumb"
 
 
 def _color(text: str, code: str) -> str:
+    """Применяет ANSI-код к тексту при поддержке терминала.
+
+    Args:
+        text: Строка для терминала.
+        code: Код цвета ANSI.
+    """
     if not _use_colors():
         return text
     return f"\033[{code}m{text}\033[0m"
 
 
 def _accent(text: str) -> str:
+    """Выделяет заголовок CLI.
+
+    Args:
+        text: Строка для терминала.
+    """
     return _color(text, "96")
 
 
 def _ok(text: str) -> str:
+    """Оформляет сообщение об успехе.
+
+    Args:
+        text: Строка для терминала.
+    """
     return _color(text, "92")
 
 
 def _warn(text: str) -> str:
+    """Оформляет предупреждение.
+
+    Args:
+        text: Строка для терминала.
+    """
     return _color(text, "93")
 
 
 def _str_to_bool(value: str) -> bool:
+    """Распознаёт русские и английские булевы значения.
+
+    Args:
+        value: Исходное значение.
+
+    Returns:
+        Булево значение ответа.
+
+    Raises:
+        ValueError: Строка не распознана.
+    """
     normalized = value.strip().lower()
     if normalized in {"1", "true", "yes", "y", "да", "д"}:
         return True
@@ -41,6 +76,11 @@ def _str_to_bool(value: str) -> bool:
 
 
 def _config_to_dict(config: object) -> dict:
+    """Извлекает разделы конфигурации для CLI.
+
+    Args:
+        config: Настройки запуска.
+    """
     return {
         "source": {
             "type": config.source.type,
@@ -56,12 +96,22 @@ def _config_to_dict(config: object) -> dict:
 
 
 def _print_current_config(config: object) -> None:
+    """Печатает настройки источника и модулей.
+
+    Args:
+        config: Настройки запуска.
+    """
     data = _config_to_dict(config)
     print(_accent("Текущая конфигурация:"))
     print(json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def _parse_source_choice(raw_value: str) -> str | None:
+    """Распознаёт выбор камеры или файла.
+
+    Args:
+        raw_value: Строка, введённая оператором.
+    """
     value = raw_value.strip().lower()
     if value in {"1", "camera", "cam", "c", "кам", "камера", "к"}:
         return "camera"
@@ -71,10 +121,16 @@ def _parse_source_choice(raw_value: str) -> str | None:
 
 
 def _parse_camera_index(raw_value: str, default_index: int) -> int:
+    """Разбирает индекс камеры с резервным значением.
+
+    Args:
+        raw_value: Строка, введённая оператором.
+        default_index: Индекс по умолчанию.
+    """
     value = raw_value.strip()
     if not value:
         return default_index
-                                                     
+
     lowered = value.lower()
     for prefix in ("camera", "cam", "c", "камера", "кам", "к"):
         if lowered.startswith(prefix):
@@ -85,8 +141,13 @@ def _parse_camera_index(raw_value: str, default_index: int) -> int:
 
 
 def _probe_cameras(max_index: int = 10) -> list[dict]:
-                                                                          
-                                    
+
+
+    """Опрашивает индексы камер и считывает разрешения.
+
+    Args:
+        max_index: Граница перебора индексов.
+    """
     os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
     try:
         import cv2
@@ -96,7 +157,7 @@ def _probe_cameras(max_index: int = 10) -> list[dict]:
         ) from exc
 
     if hasattr(cv2, "setLogLevel"):
-                                                                                    
+
         level_error = getattr(cv2, "LOG_LEVEL_ERROR", 2)
         cv2.setLogLevel(level_error)
 
@@ -140,6 +201,11 @@ def _probe_cameras(max_index: int = 10) -> list[dict]:
 
 
 def _print_cameras(cameras: list[dict]) -> None:
+    """Печатает найденные устройства.
+
+    Args:
+        cameras: Список доступных камер.
+    """
     if not cameras:
         print(_warn("Доступные камеры не найдены."))
         return
@@ -154,6 +220,11 @@ def _print_cameras(cameras: list[dict]) -> None:
 
 
 def _interactive_setup(config: object) -> object:
+    """Собирает настройки через диалог в терминале.
+
+    Args:
+        config: Настройки запуска.
+    """
     print(_accent("Интерактивная настройка источника видео"))
     _print_current_config(config)
     print(_warn("Настройки уже существуют и будут перезаписаны после подтверждения."))
@@ -193,6 +264,7 @@ def _interactive_setup(config: object) -> object:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Регистрирует команды CLI и их аргументы."""
     parser = argparse.ArgumentParser(
         description="CLI для настройки и запуска источника видео (камера/файл)."
     )
@@ -266,6 +338,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _interactive_mods_setup(config: object) -> None:
+    """Проверяет выбранные пользователем модули.
+
+    Args:
+        config: Настройки запуска.
+    """
     available = NeuralManager.list_available()
     if not available:
         print(_warn("Доступных нейро-модов пока нет."))
@@ -297,6 +374,7 @@ def _interactive_mods_setup(config: object) -> None:
 
 
 def main() -> int:
+    """Выполняет команду CLI и возвращает код выхода."""
     parser = build_parser()
     args = parser.parse_args()
 
@@ -387,6 +465,14 @@ def _run_metrics(config: object, frames: int, enable_profile: bool) -> int:
     """Прогон N кадров через пайплайн с выводом метрик per-mod.
 
     Источник: текущий из config.json (камера или файл).
+
+    Args:
+        config: Настройки запуска.
+        frames: Число кадров для прогона.
+        enable_profile: Включить профилирование функций.
+
+    Returns:
+        Код завершения команды.
     """
     from __core.__camera.video_source import VideoSourceFactory
     from __core.__camera.__neural.base import FrameContext
