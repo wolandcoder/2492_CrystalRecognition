@@ -56,28 +56,21 @@ class Mod(NeuralMod):
         fh, fw = frame.shape[:2]
         cx_cam, cy_cam = fw / 2.0, fh / 2.0
 
-        pin_info = context.shared.get("particle_pin")
-        pinned_tid = None
-        if pin_info and pin_info.get("active") and pin_info.get("tid") is not None:
-            pinned_tid = pin_info["tid"]
-
-        best = None
-        if pinned_tid is not None:
-            for p in particles:
-                if p.get("tid") == pinned_tid:
-                    best = p
-                    break
-
-        if pinned_tid is not None and best is None:
+        pin = context.shared.get("particle_pin") or {}
+        request = context.shared.get("_pin_request")
+        pinned_tid = pin.get("tid") if pin.get("active") else None
+        if (context.shared.get("scene_reset") or pin.get("blocked") or pin.get("lost_frames")
+                or pin.get("just_lost") or (request and request != pinned_tid)):
             return frame
-        if best is None:
-            tops = [p for p in particles if p.get("side") == "top"]
-            if not tops:
-                return frame
-            best = min(
-                tops,
-                key=lambda p: (p["cx"] - cx_cam) ** 2 + (p["cy"] - cy_cam) ** 2,
-            )
+        eligible = [
+            p for p in particles
+            if p.get("side") == "top" and not p.get("predicted", True)
+            and not p.get("misses", 0) and p.get("stability", 0) >= 0.5
+            and (pinned_tid is None or p["tid"] == pinned_tid)
+        ]
+        if not eligible:
+            return frame
+        best = min(eligible, key=lambda p: (p["cx"] - cx_cam)**2 + (p["cy"] - cy_cam)**2)
 
         world = next((w for w in context.shared.get("particle_world", ())
                       if w["tid"] == best["tid"]), None)
@@ -91,8 +84,7 @@ class Mod(NeuralMod):
         bearing = math.degrees(math.atan2(wy, wx))
         context.shared["particle_nearest"] = {
             **world, "px_x": best["cx"], "px_y": best["cy"],
-            "stable": (not best.get("predicted", True) and best.get("misses", 0) == 0
-                       and best.get("stability", 0) >= 0.5 and not (pin_info or {}).get("just_lost")),
+            "stable": True,
             "angle": best["angle"],
             "bearing_deg": round(bearing, 1),
             "dist": round(dist_w, 2),

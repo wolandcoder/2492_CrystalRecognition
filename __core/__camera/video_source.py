@@ -14,6 +14,7 @@ class FrameResult:
     """Кадр и признак успешного чтения."""
     ok: bool
     frame: object | None
+    restarted: bool = False
 
 
 class VideoSource:
@@ -91,7 +92,7 @@ class FileVideoSource(VideoSource):
             return FrameResult(ok=False, frame=None)
 
         ok, frame = self._cap.read()
-        return FrameResult(ok=ok, frame=frame if ok else None)
+        return FrameResult(ok=ok, frame=frame if ok else None, restarted=ok)
 
     def release(self) -> None:
         """Закрывает дескриптор видеофайла."""

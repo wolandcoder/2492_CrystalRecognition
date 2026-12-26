@@ -242,6 +242,7 @@ class _StreamEngine:
             frame_index=self._frame_index,
         )
 
+        ctx.shared["scene_reset"] = result.restarted
         if self.pin_tid is not None:
             ctx.shared["_pin_request"] = self.pin_tid
         else:
@@ -1525,7 +1526,10 @@ async def main(page: ft.Page) -> None:
             or motion.config.get("vision_verified") is not True
         ):
             return {}
-        return engine.last_shared
+        snapshot = engine.last_shared
+        if snapshot.get("_pin_request", 0) != (engine.pin_tid or 0):
+            return {}
+        return snapshot
 
     async def _on_goto_crystal(e):
         """Проверяет свежесть цели и подводит вакуумную трубку."""
@@ -2048,9 +2052,8 @@ async def main(page: ft.Page) -> None:
 
                     pin_info = engine.last_shared.get("particle_pin")
                     if pin_info and pin_info.get("just_lost"):
-                        engine.pin_tid = None
-                        pin_btn.icon_color = ft.Colors.WHITE_70
-                        pin_btn.tooltip = "Закрепить элемент (ПИН)"
+                        pin_btn.icon_color = ft.Colors.RED_400
+                        pin_btn.tooltip = "ПИН потерян. Снять блокировку и вернуться к поиску"
 
                     page.update()
                 await asyncio.sleep(1.0 / TARGET_FPS)

@@ -19,6 +19,14 @@ def fresh_target(frame, since):
         return None
     if target.get("unit") != "mm" or target.get("side") != "top" or not target.get("stable"):
         return None
+    pin = frame.get("particle_pin") or {}
+    request = frame.get("_pin_request")
+    if frame.get("scene_reset") or pin.get("blocked") or pin.get("lost_frames") or pin.get("just_lost"):
+        return None
+    if request and (not pin.get("active") or request != target.get("tid")):
+        return None
+    if pin.get("active") and (not pin.get("tid") or pin["tid"] != target.get("tid")):
+        return None
     return target
 
 

@@ -45,12 +45,6 @@ class _ModWrapper:
         """Снимает паузу после успешной обработки."""
         self._skip_count = 0
 
-    def half_open(self) -> bool:
-        """Отсчитывает кадры до повторной попытки."""
-        if self._skip_count > 0:
-            self._skip_count -= 1
-        return self._skip_count == 0
-
 
 class NeuralManager:
     """Менеджер нейро-модов с метриками и опциональной изоляцией.
@@ -60,10 +54,10 @@ class NeuralManager:
     """
 
     def __init__(self, mod_names: list[str], *, executor_workers: int = 2) -> None:
-        """Загружает модули в заданном порядке и создаёт счётчики.
+        """Загружает модули в порядке зависимостей и создаёт счётчики.
 
         Args:
-            mod_names: Упорядоченные имена модулей.
+            mod_names: Имена включённых модулей.
             executor_workers: Размер пула обработки.
         """
         self._mods: list[_ModWrapper] = []
@@ -73,7 +67,12 @@ class NeuralManager:
         self._executor_workers = max(1, int(executor_workers))
         self._closed = False
 
-        for mod_name in mod_names:
+        # Все модули после детектора работают с координатами и рисуют разметку.
+        # Даже при произвольном порядке в старом конфиге детектор видит чистый BGR.
+        from .mods import AVAILABLE_MODS
+        ordered = [name for name in AVAILABLE_MODS if name in mod_names]
+        ordered.extend(name for name in mod_names if name not in AVAILABLE_MODS)
+        for mod_name in ordered:
             mod = self._load_mod(mod_name)
             self._mods.append(_ModWrapper(mod=mod, isolate=False))
             self._metrics.get_or_create(mod_name)
@@ -133,7 +132,8 @@ class NeuralManager:
             wrappers = list(self._mods)
         context.shared["_nearest_active"] = any(w.name == "__particle_centers_nearest" for w in wrappers)
         for w in wrappers:
-            if w.is_circuit_broken() and not w.half_open():
+            if w.is_circuit_broken():
+                w._skip_count -= 1
                 continue
             out = self._apply_one(w, out, context)
         elapsed_ms = (time.perf_counter() - t_pipe_start) * 1000.0
@@ -187,9 +187,26 @@ class NeuralManager:
         if self._closed:
             return
         self._closed = True
+        for wrapper in self._mods:
+            if wrapper.pending is not None and not wrapper.pending.done():
+                wrapper.pending.add_done_callback(lambda _, mod=wrapper.mod: self._close_mod(mod))
+            else:
+                self._close_mod(wrapper.mod)
         if self._executor is not None:
             self._executor.shutdown(wait=False, cancel_futures=True)
             self._executor = None
+
+    @staticmethod
+    def _close_mod(mod: NeuralMod) -> None:
+        """Освобождает ресурсы модуля после завершения его последней задачи.
+
+        Args:
+            mod: Завершивший обработку модуль.
+        """
+        try:
+            mod.shutdown()
+        except Exception:
+            log.exception("Ошибка завершения модуля %s", mod.name)
 
     def reset_metrics(self) -> None:
         """Обнуляет метрики с сохранением списка модулей."""

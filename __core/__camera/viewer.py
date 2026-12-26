@@ -60,6 +60,7 @@ class CameraViewer:
                     frame_height=frame_height,
                     frame_index=frame_index,
                 )
+                frame_ctx.shared["scene_reset"] = result.restarted
                 frame_to_show = neural.apply(result.frame, frame_ctx)
 
                 cv2.imshow(window_title, frame_to_show)
