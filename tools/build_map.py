@@ -15,9 +15,9 @@ def owner(path):
     Args:
         path: Путь относительно корня проекта.
     """
-    if path.startswith("tests/"):
+    if path.startswith("tests/") or path.endswith("/calibration.py"):
         return 3
-    if "__camera" in path or path == "view_camera.py":
+    if "__camera" in path or path in ("view_camera.py", "tools/evaluate_cv.py"):
         return 2
     return 0
 
@@ -83,7 +83,9 @@ def build():
         team.append(dict(name=name, role=role, intro=intro, steps=steps.splitlines(), done=done))
     sha = re.search(r"@([a-f0-9]{40})", (ROOT / "requirements.txt").read_text()).group(1)
     data = json.dumps(
-        dict(modules=modules, team=team, sha=sha, gates=sections[4].strip().splitlines()[2:]),
+        dict(modules=modules, team=team, sha=sha,
+             structure=json.loads((ROOT / "tools/structure.json").read_text("utf-8")),
+             gates=sections[4].strip().splitlines()[2:]),
         ensure_ascii=False,
     )
     template = (ROOT / "tools/map.html").read_text(encoding="utf-8")

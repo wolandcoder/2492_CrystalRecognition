@@ -37,20 +37,6 @@ h3{font-size:20px;letter-spacing:-.45px;font-weight:650;line-height:1.25}
 .facts{gap:26px;flex-shrink:0;padding-bottom:3px}
 .facts a{display:flex;flex-direction:column;font-size:13px;color:#555}
 .facts b{font-size:26px;line-height:1.18;color:#111;font-weight:600;letter-spacing:-.9px}
-.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px;margin:36px 0 24px}
-.box{padding:18px 19px 16px;position:relative;display:flex;flex-direction:column;border:1px solid #bbb;border-radius:9px;justify-content:flex-start;gap:9px;transition:border-color .15s,background .15s}
-.box:hover{border-color:#000;background:#f6f6f6}
-.box .top{width:100%;margin-bottom:5px}
-.box small,.cap,.muted,.end,.meta,.filetag{font:12px/1.5 var(--mono);color:#555}
-.box span{font-size:14px;color:#494949;line-height:1.43}
-.box em{margin-top:auto;display:flex;align-items:center;justify-content:space-between;width:100%;padding-top:9px;font:12px/1.35 var(--mono);overflow-wrap:anywhere;gap:4px}
-.box:last-child{background:#111;color:white;border-color:#111}
-.box:last-child:hover{background:#2a2a2a}
-.box:last-child :is(small,span){color:#e0e0e0}
-.connector{position:absolute;top:calc(50% - 8px);right:-28px;color:#666}
-.box:nth-child(4) .connector{top:auto;bottom:-25px;right:calc(50% - 11px);transform:rotate(90deg)}
-.box:nth-child(5){grid-area:2/4}.box:nth-child(6){grid-area:2/3}.box:nth-child(7){grid-area:2/2}
-.box:nth-child(n+5) .connector{right:auto;left:-28px;transform:rotate(180deg)}
 .note{display:flex;gap:12px;padding:15px 0;align-items:flex-start;color:#444;font-size:14px;border-block:1px solid #ddd}
 .note svg{margin-top:2px}.note strong{color:#111}
 .head{margin:40px 0 18px}
@@ -120,20 +106,153 @@ pre{white-space:pre-wrap;font-size:13px;line-height:1.6}
  .tools button,.tools select{font-size:14px;padding:10px}
 }
 @media print{header,.end,.tools,.download,.link,.connector{display:none}main{padding:0}.person,.box{break-inside:avoid}.box:last-child,.box:last-child :is(small,span){color:black;background:white}}
+header,main,.end{max-width:1530px;padding-inline:4vw}
+header{height:72px;gap:3vw}nav{gap:24px}nav a{white-space:nowrap}main{padding-top:32px}
+h1{font-size:clamp(34px,3.8vw,48px)}
+.tabs,.boardbar,.zoom,.legend,.chain,.blockhead,.copyrow{display:flex;align-items:center;gap:12px}
+.boardbar{justify-content:space-between;margin:24px 0 10px;flex-wrap:wrap}
+.zoom,.tabs{gap:3px}.zoom button,.tabs button,.compact{padding:7px 12px;border:1px solid #ccc;font-size:14px;border-radius:5px}
+.tabs button[aria-pressed=true],.zoom button:hover,.compact:hover{background:#111;color:#fff;border-color:#111}
+.zoom output{font:13px var(--mono);width:50px;text-align:center}
+.legend{font-size:13px;color:#444;gap:17px;flex-wrap:wrap}
+.legend i{display:inline-block;width:28px;border-top:1.6px solid black;vertical-align:middle;margin-right:6px}
+.legend span+span i{border-top-style:dashed}
+.board{border:1px solid #aaa;border-radius:9px;overflow:auto;overscroll-behavior:contain;background:radial-gradient(#ddd .8px,transparent 1px) 0 0/16px 16px;max-height:80vh;cursor:grab}
+.board:active{cursor:grabbing}.board:fullscreen{max-height:none;background-color:white;border:0;border-radius:0}
+#canvas{position:relative;margin:auto}
+#diagram{position:absolute;top:0;left:0;transform-origin:top left;width:1208px;height:610px}
+#diagram>svg{position:absolute;inset:0;overflow:visible}
+.part{position:absolute;width:234px;height:96px;border:1.25px solid #333;border-radius:7px;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:12px 14px;cursor:pointer;background:white}
+.part:hover,.part:focus-visible,.part.selected{background:#111;color:white;outline:none}
+.part:focus-visible{outline:2px solid #111;outline-offset:3px}
+.part small,.idtag{font:12px/1.3 var(--mono);letter-spacing:.01em}.part small{display:flex;justify-content:space-between}
+.part b{font-size:17px;line-height:1.28;letter-spacing:-.4px}.part span{font-size:13.6px;line-height:1.25}
+.part:nth-last-child(1){border:3px double #111}
+.headnote{color:#555;font-size:14px;margin:12px 0 16px}
+#reader{position:fixed;inset:0 0 0 auto;margin:0;padding:32px;width:min(460px,100%);height:100%;max-height:100%;max-width:100%;border:0;box-shadow:-10px 0 40px #0001;color:#111;overflow:auto}
+#reader::backdrop{background:rgb(0 0 0/.34)}body:has(#reader[open]){overflow:hidden}
+.blockhead,.copyrow{justify-content:space-between;flex-wrap:wrap}
+#reader h2{margin:28px 0 12px}#reader h4{margin:22px 0 3px}#reader .copyrow{margin-top:32px;border-top:1px solid #bbb;padding-top:20px}
+#reader code,.cell code{overflow-wrap:anywhere;font-size:13px}
+#reader .link{margin:15px 0 6px}
+.gridtable{display:grid;grid-template-columns:1.07fr 1.15fr 1.55fr 1.45fr}
+.cell{border-top:1px solid #ccc;padding:14px 12px 14px 0;font-size:14px;overflow-wrap:anywhere}
+.cell strong{font-size:15px;display:block;margin-bottom:4px}
+.cell.label{font-weight:600;border-top:2px solid #111}
+.cell small{display:none}.cell a{text-decoration:underline;text-underline-offset:3px}
+#contracts{margin-top:18px}
+.printpage{display:none}
+.lane{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 34px;margin:27px 0 18px}
+.chunk{border-top:1.5px solid #111;padding:14px 0 0;position:relative}
+.chunk h3{margin:9px 0 6px}.chunk p{font-size:15px;color:#383838}.result{margin-top:14px;padding-top:10px;border-top:1px solid #ccc;font-size:14px}
+.measure{border-collapse:collapse;width:100%;font-size:15px;line-height:1.38;text-align:left}
+.measure td,.measure th{padding:13px 10px;border-bottom:1px solid #ccc;vertical-align:top}
+.measure th{border-top:1.5px solid #111}.measure td:nth-child(3){font-weight:600}
+.measure td:nth-child(4){color:#555}
+.pathway{border:1px solid #bbb;padding:24px;margin-top:24px;border-radius:8px;display:grid;grid-template-columns:1fr 30px 1.6fr 30px 1fr 30px 1.13fr 30px .9fr;align-items:center;gap:5px}
+.pathway .arrow{text-align:center;font-size:23px}
+.phase{border:1px solid #222;border-radius:6px;padding:14px;overflow-wrap:anywhere;font-size:14px}
+.phase b{font-size:16px;display:block;margin-bottom:6px}
+.phase.black{background:#111;color:white}
+.branchset{display:grid;gap:10px}
+.branchset .phase{font-size:13px;padding:11px 13px}.phase code{display:block;font:600 13px var(--mono);margin-bottom:4px}
+.return{padding:12px;margin:15px 0 0;grid-column:3/8;text-align:center;border:1px dashed #555;font-size:14px;border-radius:6px}
+.stage{display:grid;grid-template-columns:230px 1fr;gap:20px;border-top:1px solid #ccc;padding:17px 0}
+.stage h3{font-size:18px}.stage p{max-width:850px}
+#dataset,#work{padding-bottom:10px}
+#dataset .head,#work .head{margin-top:32px}
+#team .person{gap:4vw}
+#team .person .link{display:inline-flex;margin-right:14px}.moduleline{font:13px/1.5 var(--mono);overflow-wrap:anywhere;padding-block:4px 10px}
+.mainpdf{font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+@media(min-width:1040px){.board{max-height:none}}
+@media(max-width:1090px){.right .search span,.right kbd{display:none}nav{gap:15px}.bar header{gap:16px}.right{gap:11px}
+.pathway{grid-template-columns:1fr 20px 1.4fr 20px 1fr 20px 1.13fr 20px .85fr;padding:14px}.phase{padding:9px}}
+@media(max-width:920px){header{height:auto;flex-wrap:wrap;padding-top:14px}.bar header{gap:6px}nav{order:3;flex:0 0 100%;height:auto;overflow:auto;scrollbar-width:none;gap:22px}nav a{padding:12px 0}
+.lane{grid-template-columns:repeat(2,minmax(0,1fr))}.pathway{display:flex;flex-direction:column;align-items:stretch}.pathway .arrow{transform:rotate(90deg);height:28px}.branchset{grid-template-columns:1fr 1fr}
+.gridtable{grid-template-columns:1fr 1fr}.cell.label{display:none}.cell small{display:block;font-size:12px;font-weight:bold;margin:0 0 5px}
+.cell:nth-child(4n+1),.cell:nth-child(4n+2){border-top:2px solid #111}.cell:nth-child(4n+1) small{display:none}
+}
+@media(max-width:680px){nav{gap:20px;justify-content:flex-start}.zoom{width:100%}.legend{gap:10px}.boardbar{gap:9px}.board{max-height:66vh}.stage{grid-template-columns:1fr;gap:8px}
+.lane,.gridtable{display:block}.chunk{margin-bottom:20px}.cell{border:0;padding:6px 0}.cell:nth-child(4n+2){border:0}.cell:nth-child(4n+1){padding-top:17px;margin-top:13px}.cell:nth-child(4n+4){padding-bottom:12px}
+.measure,.measure tbody,.measure tr,.measure td{display:block}.measure thead{display:none}.measure tr{border-top:1px solid #aaa;padding:9px 0}
+.measure td{border:0;display:grid;grid-template-columns:43% 57%;padding:5px 0;font-size:14px}.measure td:before{content:attr(data-label);font-weight:400;color:#555}
+.measure td:first-child{display:block;font-size:17px;font-weight:600}.measure td:first-child:before{display:none}
+#reader{padding:22px}.tabs button,.compact,.zoom button{font-size:13px}.head{flex-wrap:wrap}
+}
+@media(max-width:410px){.branchset{grid-template-columns:1fr}.bar nav{gap:16px}.bar nav a{font-size:13px}.legend{font-size:12px}.zoom button{padding:7px 9px}}
+#wide:fullscreen{overflow:auto;background:white;padding:16px}#wide:fullscreen .board{max-height:calc(100vh - 105px)}
+.sample{display:grid;grid-template-columns:1fr 1.2fr;gap:40px;align-items:center;margin-top:24px}
+#example{padding:24px 0;border-top:1px solid #bbb}.sample p{margin-block:12px}
+#example .tabs{flex-wrap:wrap}
+.boardbar .tabs{flex-wrap:wrap}
+#reader button:disabled{opacity:.35;cursor:default}
+.part small{white-space:nowrap;letter-spacing:-.3px}.part b,.part span{white-space:nowrap}
+#diagram .part:hover,#diagram .part.selected{background:#111;color:#fff}
+@media(max-width:850px){.sample{grid-template-columns:1fr;gap:12px}}
+@media(max-width:540px){.tabs button{padding:8px;font-size:13px}.boardbar .tabs{gap:4px}.boardbar .legend{font-size:12px}.bar nav{gap:19px}}
+#diagram .part{font-family:Arial,sans-serif}
+#reader button{cursor:pointer}
+#reader button:disabled{cursor:default}
+@media(max-width:680px){.note{flex-wrap:wrap}.note code{max-width:100%}.stage code{overflow-wrap:anywhere}.sub{line-height:1.43}}
 </style>
 </head>
 <body>
 <div class="bar"><header>
 <a class="brand" href="#flow"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M16 1.8 30 10v12l-14 8.2L2 22V10zM2 10l14 8 14-8M16 18v12M9 6l14 8v8l-7 4M23 6 9 14v8l7 4"/></svg>Кристалл26</a>
-<nav aria-label="Карта проекта"><a data-tab="flow" href="#flow">Схема</a><a data-tab="code" href="#code">Модули и функции</a><a data-tab="team" href="#team">Команда</a></nav>
+<nav aria-label="Карта проекта"><a data-tab="flow" href="#flow">Схема</a><a data-tab="dataset" href="#dataset">Датасет</a><a data-tab="work" href="#work">Разработка</a><a data-tab="team" href="#team">Команда</a><a data-tab="code" href="#code">Код</a></nav>
 <div class="right"><button class="action search" id="search" aria-label="Поиск по коду"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><span>Поиск</span><kbd>/</kbd></button>
 <a class="action" href="https://github.com/wolandcoder/2492_CrystalRecognition">GitHub ↗</a></div>
 </header></div>
 <main>
 <section id="flow">
-<div class="title"><div><h1>От кадра до захвата</h1><p class="sub">Выберите этап, чтобы открыть его функцию и исходный код.</p></div><div class="facts" id="totals"></div></div>
-<div class="flow" id="path"></div>
-<div class="note"><svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="9" cy="9" r="8"/><path d="M9 8v5M9 4.5v1.7"/></svg><div><strong>По умолчанию включен симулятор.</strong> Положение станка сообщает контроллер. Фактическое удержание кристалла проверяют на стенде.</div></div>
+<div class="title"><div><h1>Схема установки</h1><p class="sub">Камера снимает стол. Программа находит кристалл и рассчитывает ход трубки. Станок переносит кристалл в ячейку, оператор проверяет результат.</p></div><div class="facts" id="totals"></div></div>
+<div id="wide"><div class="boardbar">
+<div class="tabs"><button id="asMap" aria-pressed="true">Схема</button><button id="asTable" aria-pressed="false">Входы и выходы</button><button id="asExample" aria-pressed="false">Пример</button></div>
+<div class="legend" id="legend"><span><i></i>Данные и команды</span><span><i></i>Обратная связь</span></div>
+<div class="zoom" id="zoom"><button id="smaller" aria-label="Уменьшить">−</button><output id="scale"></output><button id="bigger" aria-label="Увеличить">+</button><button id="fit">Вписать</button><button id="full">На весь экран</button></div></div>
+<div class="board" id="board" tabindex="0" aria-label="Схема из 16 модулей. Для перемещения используйте стрелки или перетаскивание.">
+<div id="canvas"><div id="diagram">
+<svg width="1208" height="610" viewBox="0 0 1208 610" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs><marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5 0 7Z" fill="#111"/></marker></defs>
+<g stroke="#111" stroke-width="1.45" fill="none" marker-end="url(#tip)" stroke-linejoin="round">
+<path d="M256 70H320"/><path d="M556 70H620"/><path d="M856 70H920"/>
+<path d="M677 118V142H439V166"/><path d="M737 118V166"/><path d="M1039 118V142H803V166"/>
+<path d="M256 216H320"/><path d="M556 216H620"/><path d="M856 216H920"/>
+<path d="M737 264V289H439V312"/>
+<path d="M256 362H320"/><path d="M556 362H620"/><path d="M856 362H920"/>
+<path d="M439 410V434H980V412"/>
+<path d="M1039 410V458"/><path d="M922 493H858"/>
+<path d="M622 508H558"/><path d="M322 508H258"/>
+<path stroke-dasharray="5 4" d="M856 525H920"/>
+<path stroke-dasharray="5 4" d="M1156 508H1184V216H1158"/>
+</g>
+<g font-family="Arial,sans-serif" font-size="13" fill="#111" text-anchor="middle">
+<text x="560" y="136">центры в пикселях</text>
+<text x="925" y="136">номер ПИН</text>
+<text x="591" y="283">цель в мм</text>
+<text x="718" y="429">ручной подвод по зрению</text>
+<text x="889" y="486">команда</text><text x="889" y="542">MPos</text>
+<text transform="translate(1177 362) rotate(-90)">позиция и статус</text>
+<text x="139" y="595">Результат фиксирует оператор</text>
+<text x="741" y="595">Реальный ход доступен только на стенде. По умолчанию работает симулятор.</text>
+</g></svg>
+</div></div></div>
+</div><div id="example" hidden>
+<div class="copyrow"><h2>Путь одного кристалла</h2><div class="tabs"><button id="present">Цель видна</button><button id="missing">Цель пропала</button></div></div>
+<div class="sample"><div><svg viewBox="0 0 400 225" width="100%" role="img" aria-label="Тестовый кадр 200 на 100 пикселей с центром в точке 100, 50">
+<rect x="1" y="1" width="398" height="198" rx="4" fill="white" stroke="black"/>
+<path d="M200 1V199M1 100H399" stroke="#777" stroke-dasharray="4 4"/>
+<path d="M198 100h4M200 98v4" stroke="black" stroke-width="4"/>
+<text x="188" y="86" text-anchor="end">Центр кадра</text><text x="188" y="118" text-anchor="end">(100, 50)</text>
+<g id="targetmark"><path d="M200 100H260V110" fill="none" stroke="black" stroke-width="2"/><rect x="252" y="102" width="16" height="16" fill="black"/><text x="275" y="116">№2</text><text x="260" y="143" text-anchor="middle">(130, 55)</text></g>
+<g id="neighbor"><rect x="285" y="100" width="16" height="16" fill="none" stroke="black" stroke-width="2"/><text x="309" y="114">№3</text><text x="260" y="143" text-anchor="middle">ПИН №2 потерян</text></g>
+<text x="200" y="219" font-size="12" text-anchor="middle">Тестовый кадр 200 × 100 пикселей</text></svg>
+<p class="headnote">Координаты взяты из <a class="mainpdf" href="#code|test_system.py|test_homography_and_tracking">теста проекции</a>. Числа относятся к примеру. Страница не управляет станком.</p></div>
+<div id="reading" aria-live="polite"></div></div>
+</div>
+<div id="contracts" hidden></div>
+<p class="headnote" id="guide">Выберите узел, чтобы увидеть его вход, обработку, получателя и код. Схему можно перемещать мышью или пальцем. Для печати откройте <a class="mainpdf" href="team.pdf">PDF проекта</a>.</p>
+<div class="note"><strong>Что подтверждает станок</strong><span>Idle и MPos показывают состояние контроллера и положение осей. Сигнал включения насоса не доказывает, что трубка удерживает кристалл. Фактический результат записывает оператор.</span></div>
 <div class="head"><h2>Контрольные точки</h2></div>
 <div class="cols">
 <article class="sheet"><h3>Координаты</h3><p>Разность проекций цели и центра кадра задает смещение на столе по X и Z. Ось Y задает высоту трубки, ось A управляет поворотом.</p><code>ΔX = x + vacuum_offset_x<br>ΔZ = y + vacuum_offset_z</code><a class="link" href="#code|calibration.py|PerspectiveCalibrator.compute">Расчет проекции ↗</a></article>
@@ -143,14 +262,30 @@ pre{white-space:pre-wrap;font-size:13px;line-height:1.6}
 <div class="head"><h2>Связь с контроллером</h2></div>
 <p class="sub">Адаптер <code>transport.py</code> связывает приложение с ядром <code>grbl_core</code>. Ядро управляет USB и обменивается данными с FluidNC. В текущей версии <code>connect()</code> отправляет команду разблокировки <code>$X</code>. Автоматический поиск нуля по вертикальной оси Y отключен.</p>
 </section>
+<section id="dataset" hidden>
+<div class="title"><div><h1>Работа с датасетом</h1><p class="sub">Из исходных записей команда готовит данные для разработки и отдельную выборку для оценки каждой версии.</p></div><a class="mainpdf" href="team.pdf">План в PDF ↓</a></div>
+<div class="lane" id="datasteps"></div>
+<div class="head"><h2>Что есть в проекте</h2></div>
+<p>Две записи Full HD от 24 декабря содержат 5 116 кадров. Вручную размечены центры на 104 кадрах. Для настройки взяты 52 кадра, еще 52 использованы для сравнения версий. Они относятся к тем же двум записям. Независимые серии, стороны и траектории предстоит разметить отдельно.</p>
+<div class="head"><h2>Одна запись в датасете</h2></div><p class="headnote">Пример разметки из <code>tools/dec24.json</code>. Первый файл, кадр 50, группа настройки. Для каждого объекта храним центр в рабочей сетке 640 × 360.</p><div class="note"><code>WIN_20261224_19_34_55_Pro.mp4 → 50 → [[160, 211], [226, 262], [284, 190], [351, 198]]</code></div><br><div class="cols"><article class="sheet"><h3>Как считали</h3><p>Обе версии получили одни и те же 52 контрольных кадра. На сетке 640 × 360 отступ от краев равен 40 пикселям. Один центр сопоставляется с одной меткой в радиусе 15 пикселей. Прогнозы исключены.</p><a class="link" href="#code|evaluate_cv.py|compare">Функция сравнения ↗</a></article>
+<article class="sheet"><h3>Какие сцены добавить</h3><p>Егор снимает темные грани на пестром фоне и пары кристаллов с узким зазором. Максим отмечает спорные объекты. Если кадр использовали для настройки, его переносят из контроля в рабочий набор.</p><a class="link" href="https://github.com/wolandcoder/2492_CrystalRecognition/blob/main/tools/dec24.json">Метки и контрольные суммы ↗</a></article>
+<article class="sheet"><h3>Как повторить</h3><p>Поместите оба оригинальных MP4 в один каталог. В корне проекта выполните команду. Программа сверит SHA-256, прочитает записи и выведет JSON. Видеофайлы хранятся отдельно от Git.</p><code>python -m tools.evaluate_cv /путь/к/видео</code><a class="link" href="#code|evaluate_cv.py|evaluate">Обработка записей ↗</a></article></div>
+</section>
+<section id="work" hidden>
+<div class="title"><div><h1>Как изменения попадают в main</h1><p class="sub">У проекта один основной репозиторий. Каждая задача начинается с отдельной ветки от актуальной main. Имена рабочих веток приведены для примера.</p></div></div>
+<div class="pathway" id="gitpath"></div>
+<div class="head"><h2>От задачи до выпуска</h2></div>
+<div id="stages"></div>
+<p class="headnote">Основной репозиторий хранит приложение, адаптер PiBot и ссылку на конкретную версию внешнего ядра. При обновлении ядра Евгений передает Михаилу номер коммита, а в ветке приложения проверяют совместимость. Ветка gh-pages служит только для сайта. <a class="mainpdf" href="https://github.com/wolandcoder/2492_CrystalRecognition">Открыть основной репозиторий ↗</a></p>
+</section>
 <section id="code" hidden>
 <h1>Модули и функции</h1><p class="sub">Найдите файл, класс или функцию. Внутри каждой функции есть описание и код с номерами строк.</p>
 <div class="tools"><label><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="query" placeholder="Поиск по имени, пути или описанию" aria-label="Поиск функций"></label><select id="owner" aria-label="Ответственный"><option value="">Все участники</option></select><button id="clear">Сбросить</button></div>
 <div id="count" class="muted" aria-live="polite"></div><div id="list"></div></section>
-<section id="team" hidden><div class="title"><div><h1>Распределение работ</h1><p class="sub">Задачи, модули и порядок испытаний для четырех участников проекта.</p></div><a class="action download" href="team.pdf" download="CrystalRecognition-Team.pdf"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 1v12m-5-5 5 5 5-5M2 13v5h16v-5"/></svg>Скачать план в PDF</a></div>
-<div class="people" id="people"></div><div class="head"><h2>Порядок испытаний</h2></div><ol class="gates" id="gates"></ol>
-</section></main>
-<footer class="end"><a href="https://github.com/wolandcoder/2492_CrystalRecognition">2492_CrystalRecognition ↗</a><a id="version"></a><a href="team.pdf">План команды · PDF ↓</a></footer>
+<section id="team" hidden><div class="title"><div><h1>Распределение работ</h1><p class="sub">Кто разрабатывает каждый узел и что передает остальным участникам.</p></div><a class="action download" href="team.pdf" download="CrystalRecognition-Team.pdf"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 1v12m-5-5 5 5 5-5M2 13v5h16v-5"/></svg>Скачать PDF проекта</a></div>
+<div class="people" id="people"></div><div class="head"><h2>Передача сборки на стенд</h2></div><ol class="gates" id="gates"></ol>
+</section></main><dialog id="reader" aria-labelledby="unitname"></dialog>
+<footer class="end"><a href="https://github.com/wolandcoder/2492_CrystalRecognition">2492_CrystalRecognition ↗</a><a id="version"></a><a href="team.pdf">Схема и команда · PDF ↓</a></footer>
 <script>
 const data=/*DATA*/;
 const $=id=>document.getElementById(id);
@@ -158,21 +293,91 @@ const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 const plain=v=>String(v).replaceAll('ё','е').replaceAll('Ё','Е').replace(/[–—]/g,'-');
 const base='https://github.com/evgennat/grbl_core_light/tree/'+data.sha;
 $('version').textContent='Ядро Pibot / '+data.sha.slice(0,7)+' ↗';$('version').href=base;
-const svg=(d,w=32,h=w,v='0 0 32 32')=>'<svg width="'+w+'" height="'+h+'" viewBox="'+v+'" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+d+'"/></svg>';
-const flow=[
-['Источник','OpenCV получает кадр с камеры или из файла.','video_source.py','VideoSourceFactory.from_config','M3 9h6l3-4h8l3 4h6v17H3z M22 17a6 6 0 1 1-12 0 6 6 0 0 1 12 0M25 12h1'],
-['Обработка','Менеджер запускает модули зрения в порядке зависимостей.','manager.py','NeuralManager.apply','M3 9l13-6 13 6-13 6zM3 16l13 6 13-6M3 23l13 6 13-6'],
-['Детекция','Детектор находит центр и сторону кристалла, присваивает номер.','__particle_centers.py','Mod.apply','M4 11V4h7M21 4h7v7M28 21v7h-7M11 28H4v-7M12 9l11 3-3 11-11-3zM15 16h2'],
-['Калибровка','Сетка переводит координаты кадра в миллиметры на столе.','__particle_centers_grid.py','Mod._to_world','M5 4v23h23M2 8l3-4 3 4M24 24l4 3-4 3M5 13h12v14M14 10h6v6h-6z'],
-['Выбор цели','Система проверяет номер ПИН и устойчивость трека.','__particle_centers_nearest.py','Mod.apply','M27 16a11 11 0 1 1-22 0 11 11 0 0 1 22 0M16 2v7M16 23v7M2 16h7M23 16h7M19 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
-['Перенос','Цикл управляет подводом трубки, вакуумом и выкладкой в ячейку.','cycle.py','run_cycle','M10 3h12v7l-4 4v6h-4v-6l-4-4zM10 8h12M12 24h8v5h-8zM3 16v13h5M29 16v13h-5'],
-['Проверка хода','Перед движением система проверяет границы, высоту и подачу.','__movement/__init__.py','Motion._move','M16 3l11 4v9q0 8-11 13Q5 24 5 16V7zM10 16l4 4 8-9'],
-['Контроллер PiBot','Ядро отправляет команду по USB и получает статус и положение осей.','transport.py','PiBot.move','M6 6h20v20H6zM11 11h10v10H11zM10 2v4M16 2v4M22 2v4M10 26v4M16 26v4M22 26v4M2 10h4M2 16h4M2 22h4M26 10h4M26 16h4M26 22h4']
+const {nodes,branches,dataset}=data.structure;
+const num=i=>String(i+1).padStart(2,'0');
+const people=['Михаил','Евгений','Егор','Максим'];
+const xcoord=i=>22+300*(i<12?i%4:3-i%4);
+const ycoord=i=>22+146*Math.floor(i/4);
+const codeURL=ref=>ref==='external'?base+'/grbl_core':ref==='manual'?'#team':'#code|'+ref;
+const nodeLink=n=>'<a class="link" href="'+esc(codeURL(n[3]))+'">'+(n[3]==='external'?'Код ядра':n[3]==='manual'?'Ответственные':esc(n[3].split('|')[1]))+' ↗</a>';
+const headers=['Модуль','Вход','Обработка','Выход и получатель'];
+$('diagram').insertAdjacentHTML('beforeend',nodes.map((n,i)=>'<button class="part" data-node="'+i+'" style="left:'+xcoord(i)+'px;top:'+ycoord(i)+'px"><small>'+num(i)+' / '+esc(n[1])+'</small><b>'+esc(n[0])+'</b><span>'+esc(n[2])+'</span></button>').join(''));
+$('contracts').innerHTML='<div class="gridtable">'+headers.map(h=>'<div class="cell label">'+h+'</div>').join('')+nodes.map((n,i)=>'<div class="cell"><strong>'+num(i)+' / '+esc(n[0])+'</strong>'+people[n[4]]+nodeLink(n)+'</div>'+n.slice(5).map((s,k)=>'<div class="cell"><small>'+headers[k+1]+'</small>'+esc(s)+'</div>').join('')).join('')+'</div>';
+function detail(i){
+ const n=nodes[i],p=data.team[n[4]],r=$('reader');
+ r.innerHTML='<div class="blockhead"><span class="idtag">УЗЕЛ '+num(i)+' / 16</span><button class="compact" id="dismiss">Закрыть ×</button></div><h2 id="unitname">'+esc(n[0])+'</h2><p>'+esc(p.name)+'</p>'+n.slice(5).map((v,j)=>'<h4>'+headers[j+1]+'</h4><p>'+esc(v)+'</p>').join('')+'<h4>'+(n[3]==='manual'?'Кто фиксирует результат':'Реализация')+'</h4><code>'+esc(n[3]==='manual'?'Протокол заполняется вручную':n[3]==='external'?'grbl_core_light / Pibot':n[3].split('|')[0])+'</code>'+nodeLink(n)+'<div class="copyrow"><button id="prevnode" class="compact">← Назад</button><button id="nextnode" class="compact">Далее →</button></div>';
+ $('dismiss').onclick=()=>r.close();
+ $('prevnode').disabled=i===0;$('nextnode').disabled=i===nodes.length-1;
+ $('prevnode').onclick=()=>detail(i-1);$('nextnode').onclick=()=>detail(i+1);
+ r.querySelector('a').onclick=()=>r.close();
+ document.querySelectorAll('.part').forEach((el,k)=>el.classList.toggle('selected',k===i));
+ if(!r.open)r.showModal();r.scrollTop=0;$('dismiss').focus();
+}
+$('reader').onclose=()=>document.querySelectorAll('.selected').forEach(el=>el.classList.remove('selected'));
+$('reader').onclick=e=>{if(e.clientX<$('reader').getBoundingClientRect().left)$('reader').close()};
+$('diagram').onclick=e=>{const el=e.target.closest('.part');if(el)detail(+el.dataset.node)};
+let zoom=1,drag,autoFit=true;
+function resizeBoard(z){
+ const el=$('board');if(!el.clientWidth)return;
+ zoom=Math.min(2.4,Math.max(0.22,z));
+ $('canvas').style.width=1208*zoom+'px';$('canvas').style.height=610*zoom+'px';
+ $('diagram').style.transform='scale('+zoom+')';$('scale').textContent=Math.round(zoom*100)+'%';
+}
+function fit(force=false){
+ const el=$('board');autoFit=true;
+ resizeBoard(Math.max(force?0:0.79,(el.clientWidth-1)/1208));
+ if(force)el.scrollTo(0,0);
+}
+$('fit').onclick=()=>fit(true);
+function manualZoom(mult){
+ const el=$('board'),cx=(el.scrollLeft+el.clientWidth/2)/zoom,cy=(el.scrollTop+el.clientHeight/2)/zoom;
+ autoFit=false;resizeBoard(zoom*mult);
+ el.scrollTo(cx*zoom-el.clientWidth/2,cy*zoom-el.clientHeight/2)
+}
+$('smaller').onclick=()=>manualZoom(1/1.2);$('bigger').onclick=()=>manualZoom(1.2);
+$('full').onclick=async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await $('wide').requestFullscreen()};
+if(!document.fullscreenEnabled)$('full').hidden=true;
+document.onfullscreenchange=()=>{$('full').textContent=document.fullscreenElement?'Свернуть':'На весь экран';fit()};
+window.addEventListener('resize',()=>{if(autoFit)fit()});
+$('board').onpointerdown=e=>{if(e.pointerType==='mouse'&&e.button===0)drag=[e.clientX,e.clientY,$('board').scrollLeft,$('board').scrollTop]};
+$('board').onpointermove=e=>{if(!drag||!e.buttons)return;const dx=e.clientX-drag[0],dy=e.clientY-drag[1];if(Math.abs(dx)+Math.abs(dy)>4){$('board').setPointerCapture(e.pointerId);$('board').scrollTo(drag[2]-dx,drag[3]-dy)}};
+window.addEventListener('pointerup',()=>drag=null);
+function view(id){
+ const tabs=['asMap','asTable','asExample'];
+ tabs.forEach(t=>$(t).setAttribute('aria-pressed',String(t===id)));
+ $('board').hidden=$('guide').hidden=$('zoom').hidden=$('legend').hidden=id!=='asMap';
+ $('contracts').hidden=id!=='asTable';$('example').hidden=id!=='asExample';if(id==='asMap')fit();
+}
+['asMap','asTable','asExample'].forEach(id=>$(id).onclick=()=>view(id));
+function example(lost){
+ $('present').setAttribute('aria-pressed',String(!lost));$('missing').setAttribute('aria-pressed',String(lost));
+ $('targetmark').style.visibility=lost?'hidden':'visible';$('neighbor').style.visibility=lost?'visible':'hidden';
+ $('reading').innerHTML=lost?
+ '<h3>Кристалл №2 пропал</h3><p>Детектор видит соседа №3. Оператор закрепил №2, поэтому ПИН сохраняет этот номер и сообщает о потере.</p><p><code>particle_nearest</code> пуст. Проверка <code>fresh_target</code> отклоняет подвод. Новая команда к соседу не уходит.</p><p>Оператор снимает ПИН вручную. Снятие ПИН не останавливает уже отправленный ход.</p><a class="link" href="#code|__particle_centers_pin.py|Mod.apply">Где блокируется подмена ↗</a>':
+ '<h3>Кристалл №2 виден</h3><p>Центр кадра (100, 50). Детектор передал (130, 55). Разница составляет 30 пикселей вправо и 5 вниз.</p><p>В примере 10 пикселей по горизонтали дают 1 мм по X. Пять пикселей вниз дают -1 мм по Z. Получаем <b>X +3 мм, Z -1 мм</b>.</p><p>Проверка подтвердила свежий трек №2. Поправка трубки из демонстрационного профиля равна (-44, -6) мм. Итоговый ход относительно текущего положения составляет <b>X -41 мм, Z -7 мм</b>.</p><a class="link" href="#code|__movement/__init__.py|Motion.move_to_crystal">Где добавляется поправка ↗</a>'
+}
+$('present').onclick=()=>example(false);$('missing').onclick=()=>example(true);example(false);
+$('datasteps').innerHTML=dataset.map(([name,person,task,out],i)=>'<article class="chunk"><div class="cap">'+num(i)+' / '+esc(person)+'</div><h3>'+esc(name)+'</h3><p>'+esc(task)+'</p><div class="result">'+esc(out)+'</div></article>').join('');
+const arrow='<div class="arrow" aria-hidden="true">→</div>';
+$('gitpath').innerHTML=[
+ '<div class="phase black"><b>main</b>Общая версия проекта</div>',
+ '<div class="branchset">'+branches.map(([ref,p,d])=>'<div class="phase"><code>'+ref+'</code>'+p+'<br>'+d+'</div>').join('')+'</div>',
+ '<div class="phase"><b>Pull request</b>Ревью кода и одобрение</div>',
+ '<div class="phase"><b>Проверка</b>Автотесты и ручная проверка с main</div>',
+ '<div class="phase black"><b>main</b>Слияние после проверок</div>'
+].join(arrow)+'<div class="return">← При замечаниях или сбое автор исправляет свою ветку. Ревью и проверки повторяются.</div>';
+const stages=[
+ ['1. Задача и ветка','Разработчик создает ветку от актуальной main. В ней меняет свой модуль, добавляет автоматические тесты и описывает, как вручную проверить результат.'],
+ ['2. Ревью кода','Автор открывает pull request в main. Второй участник смотрит код, обработку отказов и совместимость со смежными модулями. Автор исправляет замечания в той же ветке.'],
+ ['3. Проверка с main','После одобрения собирают временную копию актуальной main с изменениями задачи. На этой копии запускают автоматические тесты. Вручную проверяют интерфейс, симулятор и сценарии, которые затронула правка. Основная ветка пока не меняется.'],
+ ['4. Слияние','Михаил проверяет одобрение и результаты именно для проверенной версии. Если main или код задачи изменились, проверку совместимости повторяют. После успешного прогона изменения входят в main.'],
+ ['5. Версия для стенда','В контрольной точке команда фиксирует коммит приложения, версию ядра, профиль калибровки и набор данных. Стендовые работы проводят на этой сборке. Найденный дефект становится отдельной задачей.']
 ];
-$('path').innerHTML=flow.map(([title,desc,file,fn,d],i)=>'<a class="box" href="#code|'+file+'|'+fn+'"><div class="top"><small>0'+(i+1)+'</small>'+svg(d)+'</div><h3>'+title+'</h3><span>'+desc+'</span><em>'+fn+svg('M3 13 13 3M4 3h9v9',14,14,'0 0 16 16')+'</em>'+(i<7?'<div class="connector">'+svg('M1 8h19m-6-5 6 5-6 5',22,16,'0 0 22 16')+'</div>':'')+'</a>').join('');
+$('stages').innerHTML=stages.map(([h,p])=>'<article class="stage"><h3>'+esc(h)+'</h3><p>'+esc(p)+'</p></article>').join('');
 $('totals').innerHTML=[['code',data.modules.length,'модулей'],['code',data.modules.reduce((n,m)=>n+m.rows.length,0),'функций'],['team',data.team.length,'участника']].map(([id,n,label])=>'<a href="#'+id+'"><b>'+n+'</b>'+label+'</a>').join('');
+const areas=['gui.py · cycle.py · transport.py','Pibot / core.py · link.py · fluidnc.py','__camera / mods · tools/dec24.json · evaluate_cv.py','calibration.py · tests/'];
 const steps=items=>items.map(s=>'<li>'+esc(s.replace(/^\d+\. /,''))+'</li>').join('');
-$('people').innerHTML=data.team.map((p,i)=>'<article class="person"><div><div class="cap">'+esc(p.role)+'</div><h3>'+esc(p.name)+'</h3><p>'+esc(p.intro)+'</p>'+(i===1?'<a class="link" href="'+base+'/grbl_core">Модули ядра ↗</a>':'<a class="link" href="#code|person|'+i+'">Модули участника ↗</a>')+'</div><div><ol>'+steps(p.steps)+'</ol><footer>'+esc(p.done)+'</footer></div></article>').join('');
+$('people').innerHTML=data.team.map((p,i)=>'<article class="person"><div><div class="cap">'+esc(p.role)+'</div><h3>'+esc(p.name)+'</h3><p>'+esc(p.intro)+'</p><div class="moduleline">'+areas[i]+'</div>'+(i===1?'<a class="link" href="'+base+'/grbl_core">Модули ядра ↗</a>':'<a class="link" href="#code|person|'+i+'">Открыть модули ↗</a>')+'</div><div><ol>'+steps(p.steps)+'</ol><footer>'+esc(p.done)+'</footer></div></article>').join('');
 $('gates').innerHTML=steps(data.gates);
 data.team.forEach((p,i)=>{if(i!==1)$('owner').add(new Option(p.name.split(' ')[0],i))});
 function render(file,fn){
@@ -189,7 +394,7 @@ function render(file,fn){
  function fill(){
   if(!el.open||el.children.length>1)return;
   const m=data.modules[el.dataset.i],r=m.rows[el.dataset.j];
-  el.insertAdjacentHTML('beforeend','<div class="content"><code class="sig">'+esc(r.sig)+'</code><pre>'+esc(plain(r.doc))+'</pre><a class="link" href="#code|'+esc(m.path)+'|'+esc(r.name)+'">Ссылка на функцию ↗</a><details><summary>Посмотреть код</summary><pre class="source">'+m.source.slice(r.start-1,r.end).map((s,k)=>'<i>'+String(r.start+k).padStart(4)+'</i>  '+esc(s)).join('\n')+'</pre></details></div>')
+  el.insertAdjacentHTML('beforeend','<div class="content"><code class="sig">'+esc(r.sig)+'</code><pre>'+esc(plain(r.doc))+'</pre><a class="link" href="#code|'+esc(m.path)+'|'+esc(r.name)+'">Открыть функцию отдельно ↗</a><details><summary>Посмотреть код</summary><pre class="source">'+m.source.slice(r.start-1,r.end).map((s,k)=>'<i>'+String(r.start+k).padStart(4)+'</i>  '+esc(s)).join('\n')+'</pre></details></div>')
  }
  el.ontoggle=fill;fill()
  })
@@ -197,11 +402,11 @@ function render(file,fn){
 function route(){
  let parts;
  try{parts=decodeURIComponent(location.hash.slice(1)).split('|')}catch{parts=[]}
- const [t,f,fn]=parts,tab=['team','code'].includes(t)?t:'flow';
+ const [t,f,fn]=parts,tab=['team','code','dataset','work'].includes(t)?t:'flow';
  document.querySelectorAll('main>section').forEach(s=>s.hidden=s.id!==tab);
- document.querySelectorAll('nav a').forEach(a=>{if(a.dataset.tab===tab)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
+ document.querySelectorAll('nav a').forEach(a=>{if(a.dataset.tab===tab){a.setAttribute('aria-current','page');if(a.parentNode.scrollWidth>a.parentNode.clientWidth)a.parentNode.scrollLeft=a.offsetLeft-a.parentNode.offsetLeft-30;}else a.removeAttribute('aria-current')});
  if(tab==='code'){$('query').value='';$('owner').value=f==='person'?fn:'';f==='person'?render():render(f,fn)}
- window.scrollTo(0,0)
+ if(tab==='flow'){if(['asMap','asTable','asExample'].includes(f))view(f);requestAnimationFrame(()=>fit())}if($('reader').open)$('reader').close();window.scrollTo(0,0)
 }
 function search(){history.replaceState(null,'','#code');render()}
 function openSearch(){if(location.hash!=='#code'){location.hash='code';route()}$('query').focus();$('query').select()}
