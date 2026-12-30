@@ -1,234 +1,201 @@
-// Одно пространство координат для экрана, печати и ссылок из справочника.
-const zones=[
- ['tasks',0,0,'Оператор и задачи','ui'],
- ['video',1,0,'Видеопоток','input'],
- ['manager',2,0,'Обработка кадра','cv'],
- ['vision',3,1,'Компьютерное зрение','screen'],
- ['target',2,1,'Проверка цели','share'],
- ['session',0,1,'Подключение PiBot','session'],
- ['cycle',1,1,'Автоперенос','action'],
- ['grid',2,2,'Сетка выкладки','result'],
- ['motion',1,2,'Привод и вакуум','drive'],
- ['stop',0,2,'Остановка и сбои'],
- ['calibration',3,2,'Калибровка'],
- ['cli',3,0,'Консоль и датасет']
-];
-const zoneWidth=1256,zoneHeight=748,sx=1512,sy=908,margin=40;
-let mapW,mapH,portrait;
-const narrowOrder=['tasks','video','cli','manager','calibration','vision','session','target','stop','cycle','motion','grid'];
-function placeZones(narrow){
- portrait=narrow;
- mapW=narrow?sx+zoneWidth+340:3*sx+zoneWidth+2*margin;
- mapH=(narrow?5:2)*sy+zoneHeight+2*margin;
- for(const [id,col,row] of zones){
-  const pos=narrowOrder.indexOf(id);
-  layout[id].x=narrow?170+pos%2*sx:margin+col*sx;
-  layout[id].y=margin+(narrow?Math.floor(pos/2):row)*sy
+// Один граф хранит положение блоков и связи. Карточки ссылаются на исходный справочник.
+const {nodes:parts,edges:routes,width:mapW,height:mapH}=data.chart;
+const board=$('board'), diagram=$('diagram');
+const anchor={};
+const info=ref=>{const [id,key]=ref.split('.');return flows[id].nodes[key]};
+const refsFor=n=>[...new Set(n.refs.flatMap(ref=>info(ref).refs))];
+for(const [id,n] of entries(parts))if(n.shape!=='link'){
+ for(const ref of n.refs)anchor[ref]??=id
+}
+const shapes={
+ end:[146,43,'M-103 -43H103A43 43 0 0 1 103 43H-103A43 43 0 0 1 -103 -43Z'],
+ module:[158,47,'M-158 -47H158V47H-158Z M-144 -47V47 M144 -47V47'],
+ process:[151,46,'M-151 -46H151V46H-151Z'],
+ decision:[164,76,'M0 -76L164 0 0 76 -164 0Z'],
+ io:[146,46,'M-130 -46H162L130 46H-162Z'],
+ store:[148,60,'M-148 -39C-148 -67 148 -67 148 -39V39C148 67 -148 67 -148 39Z M-148 -39C-148 -12 148 -12 148 -39'],
+ display:[157,47,'M-157 0L-126 -47H126Q188 0 126 47H-126Z'],
+ document:[151,50,'M-151 -50H151V40C40 -2 -54 91 -151 46Z'],
+ link:[31,31,'M-31 0A31 31 0 1 0 31 0A31 31 0 1 0 -31 0Z'],
+ fork:[220,5,'M-220 -5H220V5H-220Z']
+};
+const symbols={end:'Начало / конец',io:'Ввод / вывод',process:'Действие',module:'Подпрограмма',decision:'Условие',store:'Данные',display:'Экран',document:'Документ'};
+$('symbols').innerHTML=entries(symbols).map(([id,t])=>{
+ const [x,y,d]=shapes[id];
+ return '<span><svg width="29" height="19" viewBox="-175 -90 350 180" aria-hidden="true"><path transform="scale('+Math.min(1.43,170/x)+' '+Math.min(1.4,78/y)+')" d="'+d+'" stroke="currentColor" stroke-width="1.25" fill="'+(id==='end'?'#111':'white')+'" vector-effect="non-scaling-stroke"/></svg>'+t+'</span>'
+}).join('');
+const homeHash=k=>'#flow|map|'+k;
+function endpoint(n,port){
+ const [w,h]=shapes[n.shape],{x,y}=n;
+ const offset=n.shape==='decision'?76/164*80:h;
+ switch(port){
+  case 't':return [x,y-h];
+  case 'b':return [x,y+h];
+  case 'h':return [x+80,y-offset];
+  case 'j':return [x-70,y-h];
+  case 'l':return [x-w,y];
+  case 'r':return [x+w,y];
+  default:throw Error(port)
  }
 }
-const layout=Object.fromEntries(zones.map(([id,col,row,title,root],i)=>
- [id,{id,x:margin+col*sx,y:margin+row*sy,title,root,index:num(i)}]));
-// Связи на границах процессов. Каждая ведет к конкретному получателю.
-const transfers=[
- ['tasks.ui','video.start','Старт','right'],
- ['video.mods','manager.more','Кадр','right'],
- ['cli.read','manager.more','Прогон','left'],
- ['manager.iso','vision.frame','Кадр и контекст','bend'],
- ['tasks.ui','session.mode','Подключение','down'],
- ['video.publish','cycle.see','Последний снимок','down'],
- ['session.ready','cycle.go','Допуск','right'],
- ['vision.nearest','target.live','Цель','left'],
- ['target.ok','cycle.pick','Подвод','left'],
- ['cycle.see','target.begin','Запрос','right'],
- ['cycle.pick','motion.axes','Команды','down'],
- ['cycle.place','grid.goto','Запрос ячейки','bend'],
- ['grid.goto','motion.axes','X и Z','left'],
- ['motion.stop','stop.stop','Ошибка','left'],
- ['session.idle','stop.disconnect','Отказ при подключении','down'],
- ['calibration.out','vision.nearest','Координаты по tid','up']
-];
-const board=$('board'),diagram=$('diagram');
-const address=path=>hashNode(...path.split('.'));
-const getNode=path=>{const [id,k]=path.split('.');return flows[id].nodes[k]};
-function handoffLinks(id,k,out){
- const port=id+'.'+k;
- return transfers.filter(t=>t[out?0:1]===port).map(t=>{
-  const dest=t[out?1:0];
-  return '<a class="jump" href="'+address(dest)+'"><span>'+esc(t[2])+'</span>'+esc(layout[dest.split('.')[0]].title+' / '+getNode(dest).title)+' ↗</a>'
+function lineMarkup([src,dst,label,ports,via,position,kind],i){
+ if(kind==='jump')return '';
+ const pts=[endpoint(parts[src],ports[0]),...via,endpoint(parts[dst],ports[1])];
+ const [[x,y],[u,v]]=pts;
+ const vertical=x===u;
+ const [lx,ly,rot=0]=position||[vertical?x+14:(x+u)/2,vertical?(y+v)/2+6:y-11];
+ const points=pts.map(p=>p.join(',')).join(' ');
+ const align=vertical&&!position?'start':'middle';
+ return '<g class="wire '+kind+'" data-edge="'+i+'"><polyline points="'+points+'" marker-end="url(#arrow)"/>'+
+  (label?'<text text-anchor="'+align+'" transform="translate('+lx+' '+ly+') rotate('+rot+')">'+esc(label)+'</text>':'')+'</g>'
+}
+const paired={};
+for(const [a,b,,,,,type] of routes)if(type==='jump'){paired[a]=b;paired[b]=a}
+function nodeMarkup([id,n]){
+ const title=n.shape==='link'?'Продолжение линии '+n.title:n.title;
+ const y=n.shape==='link'?9:n.code?(n.shape==='store'?1:-4):7;
+ return '<a class="part shape-'+n.shape+'" data-id="'+id+'" transform="translate('+n.x+' '+n.y+')" href="'+homeHash(paired[id]||id)+'" aria-label="'+esc(title)+'"><title>'+esc(title+(n.code?' · '+n.code:''))+'</title>'+
+ '<path d="'+shapes[n.shape][2]+'"/>'+
+ (n.shape==='fork'?'':'<text class="name" y="'+y+'">'+esc(n.title)+'</text>'+
+ (n.code?'<text class="method" y="'+(y+26)+'">'+esc(n.code)+'</text>':''))+'</a>'
+}
+const svgHead='<defs><marker id="arrow" markerWidth="12" markerHeight="11" refX="11" refY="5.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L11 5.5 0 11Z" fill="#111"/></marker></defs>';
+diagram.setAttribute('viewBox','0 0 '+mapW+' '+mapH);
+diagram.innerHTML=svgHead+routes.map(lineMarkup).join('')+entries(parts).map(nodeMarkup).join('');
+function mark(id){
+ for(const el of diagram.querySelectorAll('.active,.neighbor'))el.classList.remove('active','neighbor');
+ if(!id)return;
+ const node=k=>diagram.querySelector('[data-id="'+k+'"]');
+ node(id).classList.add('active');
+ routes.forEach(([a,b],i)=>{
+  if(id!==a&&id!==b)return;
+  diagram.querySelector('[data-edge="'+i+'"]')?.classList.add('active');
+  node(id===a?b:a).classList.add('neighbor')
+ })
+}
+const titleFor=id=>parts[id].shape==='link'?'Продолжение '+parts[id].title:parts[id].title;
+function connections(id,next){
+ return routes.filter(r=>r[next?0:1]===id).map(r=>{
+  const k=r[next?1:0],label=r[2]||'Переход';
+  const dest=paired[k]?routes.find(edge=>edge[next?0:1]===paired[k]&&edge[6]!=='jump')[next?1:0]:k;
+  const prefix=paired[k]?parts[k].title+' · ':'';
+  return '<a class="jump" href="'+homeHash(dest)+'"><span>'+esc(label)+'</span>'+esc(prefix+titleFor(dest))+' ↗</a>'
  }).join('')
 }
-function bridge([from,to,label,dir]){
- const a=layout[from.split('.')[0]],b=layout[to.split('.')[0]];
- if(portrait){
-  if(Math.abs(a.y-b.y)>sy)dir=a.x<mapW/2?'bypassL':'bypassR';
-  else if(a.y===b.y)dir=a.x<b.x?'right':'left';
-  else if(a.x===b.x)dir=a.y<b.y?'down':'up';
-  else dir='bend'
- }
- const horizontal=dir==='right'||dir==='left';
- let pts,tx,ty;
- if(dir.startsWith('bypass')){
-  const left=dir==='bypassL',x=left?a.x:a.x+zoneWidth,u=left?50:mapW-50;
-  const y=a.y+352,v=b.y+352;
-  pts=[[x,y],[u,y],[u,v],[x,v]];
-  tx=u-24;ty=(y+v)/2
- }else if(horizontal){
-  const dy=from==='cycle.see'?516:from==='target.ok'?302:384;
-  const y=a.y+dy;
-  pts=dir==='right'?[[a.x+zoneWidth,y],[b.x-4,y]]:[[a.x,y],[b.x+zoneWidth+4,y]];
-  tx=(pts[0][0]+pts[1][0])/2;ty=y-28
- }else if(dir==='bend'){
-  const x=a.x+(a.x<b.x?zoneWidth-238:238),u=b.x+(a.x<b.x?244:zoneWidth-244),y=a.y+zoneHeight;
-  pts=[[x,y],[x,y+78],[u,y+78],[u,b.y-4]];
-  tx=(x+u)/2;ty=y+53
- }else{
-  const x=a.x+zoneWidth/2;
-  pts=dir==='down'?[[x,a.y+zoneHeight],[x,b.y-4]]:[[x,a.y],[x,b.y+zoneHeight+4]];
-  tx=x+32;ty=(pts[0][1]+pts[1][1])/2+10
- }
- const labelAnchor=horizontal||dir==='bend'||dir.startsWith('bypass')?'middle':'start';
- const rotate=dir.startsWith('bypass')?' rotate(-90 '+tx+' '+ty+')':'';
- if(portrait&&from==='session.idle')label='Сбой связи';
-
- if(portrait&&from==='cycle.see'){
-  pts=pts.map(([x,y])=>[x-310,y]);tx-=310
- }
- return '<a class="bridge" href="'+address(to)+'" data-source="'+from+'" data-dest="'+to+'"><title>'+esc(getNode(from).title+' → '+getNode(to).title)+'</title>'+
- '<polyline points="'+pts.map(p=>p.join(',')).join(' ')+'" stroke="#111" stroke-width="10" marker-end="url(#arrow)" fill="none"/>'+
- '<text transform="'+rotate+'" x="'+tx+'" y="'+ty+'" text-anchor="'+labelAnchor+'">'+esc(label)+'</text></a>'
+function showPart(id){
+ const n=parts[id],r=$('reader');
+ const into=connections(id,false),out=connections(id,true);
+ const substeps=n.refs.map(ref=>{
+  const [g,k]=ref.split('.');
+  return '<a class="ref" href="'+hashNode(g,k)+'">'+esc(flows[g].title+' / '+info(ref).title)+' ↗</a>'
+ }).join('');
+ const details=[n.inp,n.desc,n.out];
+ r.innerHTML='<div class="blockhead"><span class="idtag">'+esc(symbols[n.shape]||'События')+'</span><button class="compact" id="dismiss">Закрыть ×</button></div><h2 id="unitname">'+esc(n.title)+'</h2><code>'+esc(n.code)+'</code>'+
+ details.map((v,i)=>'<h4>'+headers[i+1]+'</h4><p>'+esc(v)+'</p>').join('')+
+ (out?'<h4>Куда дальше</h4>'+out:'')+
+ '<h4>Функции и код</h4>'+refsFor(n).map(codeLink).join('')+
+ '<h4>Подробности</h4>'+substeps+(into?'<h4>Откуда поступают данные</h4>'+into:'');
+ $('dismiss').onclick=()=>r.close();
+ r.showModal();r.scrollTop=0;$('dismiss').focus({preventScroll:true})
 }
-const compactTitles={
- 'tasks.task':'Поток','tasks.frame':'Чтение','tasks.display':'Экран','tasks.ui':'Интерфейс','tasks.shared':'Снимок','tasks.stop':'Стоп','tasks.op':'Команда','tasks.cycle':'Motion','tasks.done':'Статус',
- 'video.start':'Старт','video.read':'Чтение','video.valid':'Кадр?','video.end':'Выход','video.ctx':'Контекст','video.mods':'Модули','video.publish':'Снимок','video.ok':'JPEG?','video.pause':'Пауза?','video.show':'Экран','video.sleep':'Ожидание',
- 'manager.init':'Реестр','manager.more':'Еще?','manager.done':'Выход','manager.skip':'Пауза?','manager.iso':'В пул?','manager.direct':'Вызов','manager.worker':'Задача','manager.wait':'Ожидание','manager.success':'Итог','manager.next':'Далее',
- 'vision.frame':'Кадр','vision.macro':'Макро?','vision.std':'Контуры','vision.large':'Макро','vision.track':'Треки','vision.pin':'ПИН','vision.grid':'Проекция','vision.nearest':'Выбор','vision.label':'Вектор','vision.out':'Выход',
- 'target.begin':'Запрос','target.live':'Поток?','target.time':'Свежая?','target.valid':'Годна?','target.ok':'Подвод','target.no':'Нет цели','target.again':'Повтор?','target.fail':'Отказ',
- 'cycle.go':'Старт','cycle.home':'Возврат','cycle.see':'Цель?','cycle.limit':'Срок?','cycle.abort':'Выход','cycle.pick':'Захват','cycle.place':'Выкладка','cycle.advance':'Далее','cycle.full':'Полна?','cycle.finish':'Готово','cycle.event':'Сбой',
- 'session.mode':'Режим?','session.allow':'Допуск?','session.deny':'Отказ','session.create':'PiBot','session.open':'Связь','session.idle':'Idle?','session.arm':'Сим.?','session.confirm':'Сверка','session.ready':'Готово',
- 'motion.request':'Команда','motion.axes':'Расчет','motion.limits':'Ход?','motion.error':'Отказ','motion.pump':'Вакуум','motion.move':'Ход','motion.success':'Ответ','motion.stop':'Стоп',
- 'grid.ui':'Команда','grid.reset':'Сброс','grid.next':'Далее','grid.room':'Место?','grid.end':'Конец','grid.goto':'Ячейка','grid.ok':'Ход','grid.undo':'Откат',
- 'stop.esc':'Esc','stop.stop':'Стоп','stop.alarm':'ALARM','stop.blocked':'Блок','stop.report':'Проверка','stop.disconnect':'Выход','stop.close':'Закрытие','stop.again':'Рестарт',
- 'calibration.size':'Размер','calibration.save':'Масштаб','calibration.points':'Опоры','calibration.matrix':'Матрица','calibration.reload':'Профиль','calibration.which':'Есть H?','calibration.persp':'Проекция','calibration.linear':'Масштаб','calibration.out':'Выход',
- 'cli.args':'Команда','cli.view':'Просмотр','cli.quit':'Выход?','cli.exit':'Конец','cli.profile':'Профиль','cli.read':'Кадр','cli.more':'Еще?','cli.stats':'Отчет','cli.files':'Метки','cli.eval':'Проход','cli.compare':'Сверка','cli.json':'JSON'
-};
-function mapNode(id,[key,n]){
- const [x,y]=at(n),decision=diamond(n),port=id+'.'+key;
- const form=decision?'<path d="M-150 0L0 -53L150 0L0 53Z"/>':'<rect x="-134" y="-39" width="268" height="78" rx="8"/>';
- return '<a class="part" data-flow="'+id+'" data-node="'+key+'" href="'+hashNode(id,key)+'" transform="translate('+x+' '+y+')" aria-label="'+esc(n.title)+'"><title>'+esc(n.title+' · '+n.out)+'</title>'+form+
- '<text class="nodeTitle" y="'+(decision?6:-4)+'">'+esc(n.title)+'</text>'+
- (n.sub?'<text class="nodeSub" y="19">'+esc(n.sub)+'</text>':'')+
- '<text class="miniText" y="12">'+esc(compactTitles[port])+'</text></a>'
-}
-function zoneMarkup({id,x,y,index,title,root}){
- const g=flows[id],pad=Object.values(g.nodes).some(n=>n.y===3)?103:173;
- const overview=root?'<a class="part overview" data-flow="system" data-node="'+root+'" href="'+hashNode('system',root)+'" aria-label="'+esc(flows.system.nodes[root].title)+'"><title>'+esc(flows.system.nodes[root].title)+'</title><rect x="1148" y="7" width="96" height="66" rx="9"/><text x="1196" y="53">↗</text></a>':'';
- return '<g class="zone" id="area-'+id+'" transform="translate('+x+' '+y+')">'+
- '<rect class="zoneBorder" width="'+zoneWidth+'" height="'+zoneHeight+'" rx="17"/>'+
- '<a class="areaTitle" data-zone="'+id+'" href="#flow|'+id+'"><title>'+esc(g.desc)+'</title><path d="M0 80V16Q0 0 16 0H1240Q1256 0 1256 16V80Z"/><text x="30" y="55">'+index+'　'+esc(title)+'</text></a>'+overview+
- '<g transform="translate(24 '+pad+')">'+g.cols.map((s,i)=>'<text class="laneName" x="'+(204+400*i)+'" y="22">'+esc(s)+'</text>').join('')+
- g.edges.map(e=>connector(g,e)).join('')+entries(g.nodes).map(n=>mapNode(id,n)).join('')+'</g></g>'
-}
-function mount(){
- placeZones(innerWidth<=720);
- diagram.innerHTML='<defs><marker id="tip" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto"><path d="M0 0L7 3.5 0 7Z"/></marker><marker id="arrow" markerWidth="5" markerHeight="5" refX="5" refY="2.5" orient="auto"><path d="M0 0L5 2.5 0 5Z"/></marker></defs>'+
- transfers.map(bridge).join('')+Object.values(layout).map(zoneMarkup).join('');
-}
-mount();
-let zoom=1,cx=mapW/2,cy=mapH/2,focusArea='',autoFit=true;
-function minimum(){return Math.min(board.clientWidth/mapW,board.clientHeight/mapH)}
-function paint(){
- const w=board.clientWidth/zoom,h=board.clientHeight/zoom;
- cx=w>=mapW?mapW/2:Math.min(mapW-w/2,Math.max(w/2,cx));
- cy=h>=mapH?mapH/2:Math.min(mapH-h/2,Math.max(h/2,cy));
- diagram.setAttribute('viewBox',[cx-w/2,cy-h/2,w,h].join(' '));
- diagram.classList.toggle('compactMap',zoom<.51);
- diagram.classList.toggle('tinyMap',zoom<.16);
+let zoom=1,scaleMode='width',jumpMark='';
+const fullScale=()=>Math.min(board.clientWidth/mapW,board.clientHeight/mapH);
+function sizeSheet(factor){
+ zoom=Math.min(2.4,Math.max(fullScale(),factor));
+ diagram.style.width=mapW*zoom+'px';diagram.style.height=mapH*zoom+'px';
  $('scale').textContent=Math.round(zoom*100)+'%';
- $('smaller').disabled=zoom<=minimum()+.0001;$('bigger').disabled=zoom>=2.4;
+ $('smaller').disabled=zoom<=fullScale()+.0001;$('bigger').disabled=zoom>=2.4;
+ $('width').setAttribute('aria-pressed',scaleMode==='width');
+ $('fit').setAttribute('aria-pressed',scaleMode==='all')
 }
-function fit(id=''){
+function fit(mode='width'){
+ jumpMark='';
  if(!board.clientWidth)return;
- const zone=layout[id];
- focusArea=zone?id:'';autoFit=true;
- zoom=zone?Math.min(board.clientWidth/(zoneWidth+48),board.clientHeight/(zoneHeight+42),1.6):minimum();
- cx=zone?zone.x+zoneWidth/2:mapW/2;cy=zone?zone.y+zoneHeight/2:mapH/2;
- $('hint').textContent=zone?flows[id].desc:'Нажмите на заголовок, чтобы приблизить участок, или на блок, чтобы открыть его логику.';
- paint()
+ scaleMode=mode;
+ const width=board.clientWidth/mapW;
+ sizeSheet(mode==='all'?fullScale():mode==='start'?Math.max(width,.62):width);
+ board.scrollTo((diagram.clientWidth-board.clientWidth)/2,0);
+ mark()
 }
 function adjust(mult,x=board.clientWidth/2,y=board.clientHeight/2){
- const z=Math.max(minimum(),Math.min(2.4,zoom*mult));
- cx+=(x-board.clientWidth/2)*(1/zoom-1/z);cy+=(y-board.clientHeight/2)*(1/zoom-1/z);
- zoom=z;autoFit=false;paint()
+ const rect=diagram.getBoundingClientRect(),outer=board.getBoundingClientRect();
+ const px=(outer.left+x-rect.left)/zoom,py=(outer.top+y-rect.top)/zoom;
+ scaleMode='free';sizeSheet(zoom*mult);
+ board.scrollTo(px*zoom-x,py*zoom-y)
 }
-function showMap(id,key){
- const g=Object.hasOwn(flows,id)?flows[id]:null;
- if(!g||!Object.hasOwn(g.nodes,key)){fit(g?id:'');return}
- current=id;
- const zone=id==='system'?Object.values(layout).find(a=>a.root===key):layout[id];
- const item=diagram.querySelector('[data-flow="'+id+'"][data-node="'+key+'"]');
- const rect=item.getBoundingClientRect(),frame=board.getBoundingClientRect();
- if(zoom<.51||rect.left<frame.left||rect.right>frame.right||rect.top<frame.top||rect.bottom>frame.bottom)fit(zone.id);
- if(zoom<.51){
-  const p=item.getBoundingClientRect();cx+=(p.left+p.width/2-frame.left-board.clientWidth/2)/zoom;cy+=(p.top+p.height/2-frame.top-board.clientHeight/2)/zoom;
-  autoFit=false;zoom=.88;paint()
+function center(id,reading=false){
+ const n=parts[id];
+ if(zoom<.61){scaleMode='free';sizeSheet(.82)}
+ const width=reading&&board.clientWidth>850?board.clientWidth-410:board.clientWidth;
+ board.scrollTo(n.x*zoom-width/2,n.y*zoom-board.clientHeight/2);
+ mark(id)
+}
+function showMap(g,k){
+ jumpMark='';
+ if(g==='map'&&Object.hasOwn(parts,k)){
+  if(paired[k]){
+   jumpMark=k;center(k);
+   return
+  }
+  center(k,true);showPart(k);return
  }
- detail(key)
+ if(Object.hasOwn(flows,g)){
+  const found=Object.hasOwn(flows[g].nodes,k);
+  const ref=g+'.'+(found?k:Object.keys(flows[g].nodes)[0]);
+  center(anchor[ref],found);
+  if(found){current=g;detail(k)}
+  return
+ }
+ fit(g==='all'?'all':'start')
 }
 function jump(hash){
  if(location.hash===hash)route();else location.hash=hash
 }
-$('fit').onclick=()=>jump('#flow|all');
-$('smaller').onclick=()=>adjust(1/1.35);$('bigger').onclick=()=>adjust(1.35);
+$('width').onclick=()=>fit('width');$('fit').onclick=()=>fit('all');
+$('smaller').onclick=()=>adjust(1/1.3);$('bigger').onclick=()=>adjust(1.3);
 $('full').onclick=async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await $('wide').requestFullscreen()};
 if(!document.fullscreenEnabled)$('full').hidden=true;
 document.onfullscreenchange=()=>{$('full').textContent=document.fullscreenElement?'Свернуть':'На весь экран'};
-new ResizeObserver(()=>{if(board.clientWidth){if(portrait!==(innerWidth<=720)){mount();fit(focusArea)}else if(autoFit)fit(focusArea);else adjust(1)}}).observe(board);
+new ResizeObserver(()=>{
+ if(!board.clientWidth)return;
+ const y=board.scrollTop/zoom;
+ if(scaleMode==='free'){sizeSheet(zoom);return}
+ fit(scaleMode);board.scrollTop=y*zoom
+}).observe(board);
 board.addEventListener('wheel',e=>{
- if(e.deltaY>0&&zoom<=minimum()&&!e.ctrlKey&&!document.fullscreenElement)return;
+ if(!e.ctrlKey&&!e.metaKey)return;
  e.preventDefault();const p=board.getBoundingClientRect();
- adjust(Math.exp(-Math.max(-200,Math.min(200,e.deltaY*(e.deltaMode?14:1)))*(e.ctrlKey ? .012 : .0028)),e.clientX-p.left,e.clientY-p.top)
+ adjust(Math.exp(-Math.max(-120,Math.min(120,e.deltaY))*.008),e.clientX-p.left,e.clientY-p.top)
 },{passive:false});
-const pointers=new Map();
-let moved=false;
+let drag=null,moved=false;
 board.onpointerdown=e=>{
  if(e.button!==0)return;
- if(!pointers.size)moved=false;
- pointers.set(e.pointerId,[e.clientX,e.clientY]);
+ moved=false;
+ if(e.pointerType==='mouse')drag=[e.clientX,e.clientY,board.scrollLeft,board.scrollTop]
 };
 board.onpointermove=e=>{
- const prev=pointers.get(e.pointerId);if(!prev)return;
- const dx=e.clientX-prev[0],dy=e.clientY-prev[1];
+ if(!drag||!e.buttons)return;
+ const dx=e.clientX-drag[0],dy=e.clientY-drag[1];
  if(!moved&&Math.hypot(dx,dy)<5)return;
  moved=true;board.setPointerCapture(e.pointerId);
- autoFit=false;
- if(pointers.size===2){
-  const [x,y]=[...pointers].find(([id])=>id!==e.pointerId)[1],p=board.getBoundingClientRect();
-  const scale=Math.hypot(x-e.clientX,y-e.clientY)/Math.max(1,Math.hypot(x-prev[0],y-prev[1]));
-  adjust(scale,x-p.left,y-p.top)
- }else{cx-=dx/zoom;cy-=dy/zoom;paint()}
- pointers.set(e.pointerId,[e.clientX,e.clientY])
+ board.scrollTo(drag[2]-dx,drag[3]-dy)
 };
-function release(e){pointers.delete(e.pointerId)}
-window.addEventListener('pointerup',release);window.addEventListener('pointercancel',release);
-board.addEventListener('click',e=>{
+window.addEventListener('pointerup',()=>drag=null);
+board.ondragstart=e=>e.preventDefault();
+board.onclick=e=>{
  if(moved&&e.detail){e.preventDefault();return}
- const zone=e.target.closest('.zone');
- if(zone&&zoom<.16){e.preventDefault();jump('#flow|'+zone.id.slice(5));return}
- const a=e.target.closest('a');if(a&&!e.ctrlKey&&!e.metaKey){e.preventDefault();jump(a.getAttribute('href'))}
-});
-board.ondblclick=e=>{if(!e.target.closest('a')){const p=board.getBoundingClientRect();adjust(2,e.clientX-p.left,e.clientY-p.top)}};
+ const a=e.target.closest('a');
+ if(a&&!e.ctrlKey&&!e.metaKey){e.preventDefault();jump(a.getAttribute('href'))}
+};
 board.onkeydown=e=>{
- const step=100/zoom;
- if(e.key==='ArrowRight')cx+=step;else if(e.key==='ArrowLeft')cx-=step;
- else if(e.key==='ArrowDown')cy+=step;else if(e.key==='ArrowUp')cy-=step;
- else if(e.key==='+'||e.key==='=')adjust(1.35);else if(e.key==='-')adjust(1/1.35);
- else if(e.key==='0')return $('fit').click();else return;
- e.preventDefault();autoFit=false;paint()
+ if(e.key==='+'||e.key==='=')adjust(1.3);else if(e.key==='-')adjust(1/1.3);
+ else if(e.key==='0')fit('all');else return;
+ e.preventDefault()
 };
 const lookup=$('findBlock'),matches=$('matches');
 function searchMap(){
  const q=plain(lookup.value.trim().toLowerCase());
- const items=Object.values(layout).filter(z=>plain((z.title+' '+flows[z.id].title).toLowerCase()).includes(q)).map(z=>['#flow|'+z.id,z.index+' · '+z.title]);
+ const items=entries(parts).filter(([,n])=>!['link','fork'].includes(n.shape)&&plain([n.title,n.code,...refsFor(n)].join(' ').toLowerCase()).includes(q)).map(([id,n])=>[homeHash(id),n.title+' · '+n.code]);
  if(q)for(const [id,g] of entries(flows))for(const [key,n] of entries(g.nodes)){
   const content=[n.title,n.sub,...n.refs].join(' ');
   if(plain(content.toLowerCase()).includes(q))items.push([hashNode(id,key),n.title+' / '+g.title])
@@ -241,33 +208,9 @@ matches.onclick=e=>{if(e.target.closest('a')){matches.hidden=true;lookup.value='
 lookup.onkeydown=e=>{if(e.key==='Escape'){matches.hidden=true;lookup.blur()}else if(e.key==='Enter'||e.key==='ArrowDown'){const a=matches.querySelector('a');if(a){e.preventDefault();if(e.key==='Enter')a.click();else a.focus()}}};
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#legend'))matches.hidden=true});
 document.addEventListener('focusin',e=>{if(!e.target.closest('#legend'))matches.hidden=true});
-
-// Подсветка показывает, какие именно блоки связаны при переходе между областями.
-function highlightMap(el){
- diagram.querySelectorAll('.linked').forEach(item=>item.classList.remove('linked'));
- if(!el)return;
- const path=el.dataset.flow+'.'+el.dataset.node;
- const group=el.closest('.zone');
- if(group&&el.dataset.flow!=='system'){
-  for(const edge of group.querySelectorAll('.wire')){
-   if([edge.dataset.from,edge.dataset.to].includes(el.dataset.node))edge.classList.add('linked')
-  }
- }
- for(const edge of diagram.querySelectorAll('.bridge')){
-  const ends=[edge.dataset.source,edge.dataset.dest];
-  if(edge!==el&&!ends.includes(path))continue;
-  edge.classList.add('linked');
-  for(const end of ends){
-   const [id,key]=end.split('.');
-   diagram.querySelector('[data-flow="'+id+'"][data-node="'+key+'"]').classList.add('linked')
-  }
- }
-}
-for(const type of ['pointerover','focusin'])diagram.addEventListener(type,e=>{
- if(e.pointerType==='touch'||pointers.size)return;
- const item=e.target.closest('.part,.bridge');
- if(item&&e.relatedTarget instanceof Node&&item.contains(e.relatedTarget))return;
- highlightMap(item)
-});
-diagram.addEventListener('pointerleave',()=>highlightMap(null));
-diagram.addEventListener('focusout',()=>highlightMap(null));
+diagram.onpointerover=e=>{
+ const a=e.target.closest('.part');
+ if(jumpMark||!a||drag||$('reader').open||e.pointerType==='touch')return;
+ mark(a.dataset.id)
+};
+diagram.onpointerout=e=>{if(!jumpMark&&!$('reader').open&&!e.relatedTarget?.closest?.('.part'))mark()};

@@ -195,16 +195,17 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 </header></div>
 <main>
 <section id="flow">
-<div class="title"><div><h1>Схема системы</h1></div><div class="facts" id="totals"></div></div>
+<div class="title"><div><h1>От кадра до выкладки</h1></div><div class="facts" id="totals"></div></div>
 <div id="wide"><div class="boardbar">
 <div class="tabs"><button id="asMap" aria-pressed="true">Схема</button><button id="asTable" aria-pressed="false">Входы и выходы</button><button id="asExample" aria-pressed="false">Пример</button></div>
-<div id="legend"><label class="findBlock"><span aria-hidden="true">⌕</span><input id="findBlock" type="search" autocomplete="off" placeholder="Найти блок или функцию" aria-label="Найти блок или функцию на схеме"></label><div id="matches" hidden></div></div>
-<div class="zoom" id="zoom"><button id="smaller" aria-label="Уменьшить">−</button><output id="scale"></output><button id="bigger" aria-label="Увеличить">+</button><button id="fit">Вся схема</button><button id="full">На весь экран</button></div></div>
+<div id="legend"><label class="findBlock"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="findBlock" type="search" autocomplete="off" placeholder="Найти блок или функцию" aria-label="Найти блок или функцию на схеме"></label><div id="matches" hidden></div></div>
+<div class="zoom" id="zoom"><button id="smaller" aria-label="Уменьшить">−</button><output id="scale"></output><button id="bigger" aria-label="Увеличить">+</button><button id="width">По ширине</button><button id="fit">Вся схема</button><button id="full">На весь экран</button></div></div>
 <div id="workspace">
-<div id="board" tabindex="0" aria-label="Вся система. Перетаскивайте мышью, приближайте колесом или кнопками плюс и минус. Стрелки перемещают область просмотра.">
-<svg id="diagram" xmlns="http://www.w3.org/2000/svg" aria-label="Связи модулей установки"></svg>
+<div id="symbols" aria-label="Обозначения блок-схемы"></div>
+<div id="board" tabindex="0" aria-label="Блок-схема от запуска до выкладки. Прокрутка листает, Ctrl или Cmd с колесом меняет масштаб.">
+<svg id="diagram" xmlns="http://www.w3.org/2000/svg" aria-label="Модули, условия, входы и выходы"></svg>
 </div>
-<div class="underMap"><span id="hint">Нажмите на заголовок, чтобы приблизить участок, или на блок, чтобы открыть его логику.</span><a class="mainpdf" href="map.pdf" target="_blank">Вся схема на одном листе PDF ↗</a></div>
+<div class="underMap"><span id="hint">Прокручивайте вниз по ходу работы. Нажмите на блок для просмотра входов, выходов и кода.</span><a class="mainpdf" href="map.pdf" target="_blank">Схема на одном листе PDF ↗</a></div>
 </div>
 </div><div id="example" hidden>
 <div class="copyrow"><h2>Путь одного кристалла</h2><div class="tabs"><button id="present">Цель видна</button><button id="missing">Цель пропала</button></div></div>
@@ -220,7 +221,7 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 <div id="reading" aria-live="polite"></div></div>
 </div>
 <div id="contracts" hidden></div>
-<p class="headnote" id="guide">Толстые стрелки связывают процессы, тонкие показывают порядок действий. Ромб обозначает условие. Пунктир показывает повтор, событие или обмен данными. <a class="mainpdf" href="team.pdf">Подробный PDF проекта</a></p>
+<p class="headnote" id="guide">Сплошные стрелки показывают порядок действий, пунктирные передают данные. Круги с одной буквой продолжают линию в другом месте. <a class="mainpdf" href="team.pdf">Справочник процессов и команды в PDF</a></p>
 <div class="note"><strong>Что подтверждает станок</strong><span>Idle и MPos показывают состояние контроллера и положение осей. Сигнал включения насоса не доказывает, что трубка удерживает кристалл. Фактический результат записывает оператор.</span></div>
 <div class="head"><h2>Контрольные точки</h2></div>
 <div class="cols">
@@ -346,7 +347,8 @@ function route(){
   }
  }
  if(tab!=='flow'||!f||f==='asExample'||f==='asTable')window.scrollTo(0,0);
- if(tab==='flow'&&f&&innerWidth<721&&!$('workspace').hidden)$('wide').scrollIntoView();
+ if(tab!=='flow'&&document.fullscreenElement)document.exitFullscreen();
+ if(tab==='flow'&&f&&!$('workspace').hidden&&$('wide').getBoundingClientRect().top>innerHeight/2)$('wide').scrollIntoView();
  if(tab==='code'&&fn&&f!=='person')document.querySelector('.fn')?.scrollIntoView({block:'start'});
 }
 function search(){history.replaceState(null,'','#code');render()}

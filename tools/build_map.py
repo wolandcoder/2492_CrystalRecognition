@@ -90,6 +90,7 @@ def build():
     sha = re.search(r"@([a-f0-9]{40})", (ROOT / "requirements.txt").read_text()).group(1)
     data = json.dumps(
         dict(modules=modules, team=team, sha=sha,
+             chart=json.loads((ROOT / "tools/chart.json").read_text("utf-8")),
              flows=json.loads((ROOT / "tools/flows.json").read_text("utf-8")),
              structure=json.loads((ROOT / "tools/structure.json").read_text("utf-8")),
              gates=sections[4].strip().splitlines()[2:]),

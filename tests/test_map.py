@@ -65,3 +65,64 @@ def test_control_loop_edges():
     assert {("frame", "shared"), ("shared", "cycle"), ("stop", "cycle")} <= {
         (a, b) for a, b, _, _ in flows["tasks"]["edges"]
     }
+
+
+def test_unified_chart():
+    """Проверяет связность схемы, развилки, продолжения и привязку всех описаний."""
+    flows = json.loads((ROOT / "tools/flows.json").read_text("utf-8"))
+    chart = json.loads((ROOT / "tools/chart.json").read_text("utf-8"))
+    nodes = chart["nodes"]
+    destinations = {node: set() for node in nodes}
+    steps = set()
+    for src, dst, label, ports, via, _, kind in chart["edges"]:
+        assert src in nodes and dst in nodes
+        assert dst not in destinations[src]
+        destinations[src].add(dst)
+        if kind == "jump":
+            assert nodes[src]["shape"] == nodes[dst]["shape"] == "link"
+            assert nodes[src]["title"] == nodes[dst]["title"]
+        else:
+            assert len(ports) == 2 and set(ports) <= set("tblrhj")
+            assert all(0 <= x <= chart["width"] and 0 <= y <= chart["height"] for x, y in via)
+        if nodes[src]["shape"] == "decision":
+            assert label.startswith(("Да", "Нет"))
+    for key, node in nodes.items():
+        if node["shape"] == "link":
+            assert len(destinations[key]) == 1
+            continue
+        assert node["inp"] and node["desc"] and node["out"]
+        steps.update(node["refs"])
+        if node["shape"] == "decision":
+            assert len(destinations[key]) == 2
+            assert {e[2].split()[0] for e in chart["edges"] if e[0] == key} == {"Да", "Нет"}
+    assert steps == {f"{g}.{k}" for g, graph in flows.items() for k in graph["nodes"]}
+    neighbors = {key: set(targets) for key, targets in destinations.items()}
+    for key, targets in destinations.items():
+        for target in targets:
+            neighbors[target].add(key)
+    reached = {"start"}
+    pending = ["start"]
+    while pending:
+        for target in neighbors[pending.pop()] - reached:
+            reached.add(target)
+            pending.append(target)
+    assert reached == set(nodes)
+
+
+def test_chart_paths():
+    """Проверяет реальные маршруты данных, повтор чтения и обход сетки."""
+    chart = json.loads((ROOT / "tools/chart.json").read_text("utf-8"))
+    edges = {(a, b) for a, b, *_ in chart["edges"]}
+    for route in (
+        "frame ok manager detect pin world nearest snapshot live check offset move",
+        "snapshot screen wait toFrame fromFrame frame",
+        "check retry live check",
+        "check retry timeout",
+        "jog toMove fromMove move valid delta adapter device reply confirm",
+        "confirm continue take pump cell carry drop advance full toHome fromHome home",
+        "confirm stop release",
+        "full finish inspect end",
+    ):
+        steps = route.split()
+        assert set(zip(steps, steps[1:])) <= edges
+    assert ("overlay", "move") not in edges

@@ -1,61 +1,5 @@
-// Координаты заданы в системе схемы. Обходы идут по полям между тремя колонками.
 let current='system';
 const flows=data.flows, entries=Object.entries;
-const at=(n)=>[204+400*n.x,110+144*n.y];
-const diamond=n=>n.title.endsWith('?');
-function points(a,b,mode){
- const [x,y]=at(a),[u,v]=at(b);
- const w=diamond(a)?150:134,h=diamond(a)?53:39;
- const W=diamond(b)?150:134,H=diamond(b)?53:39;
- const left=[x-w,y],right=[x+w,y],top=[x,y-h],bottom=[x,y+h];
- const L=[u-W,v],R=[u+W,v],T=[u,v-H],B=[u,v+H];
- switch(mode){
-  case 'L': case 'l':case 'R':case 'r':{
-   const side=(mode==='L'||mode==='l')?-1:1;
-   const lane=x+side*180;
-   if(x!==u)return [right,[1182,y],[1182,47],[u,47],T];
-   return [side<0?left:right,[lane,y],[lane,v],side<0?L:R];
-  }
-  case 'top':return x>u?[top,[x,47],[22,47],[22,v],L]:[top,[x,47],[u,47],T];
-  case 'bottom':return [bottom,[x,615],[22,615],[22,v],L];
-  case 'outer':return [right,[1194,y],[1194,588],[u,588],B];
-  case 'over':return [top,[x,47],[1184,47],[1184,v],R];
-  case 'up':return [right,[x+200,y],[x+200,v],L];
-  case 'down':return x<u?[right,[u,y],T]:[bottom,[x,v],R];
-  case 'overgrid':return [top,[x,56],[u,56],T];
-  case 'side':return [right,[1182,y],[1182,v],R];
-  case 'data':return [right,L];
-  case 'pin':return [[x+75,y-h],[x+75,y-72],[u-80,y-72],[u-80,v+H]];
-  case 'pass':return [right,[1185,y],[1185,610],[u,610],B];
-  case 'skip':return [left,[404,y],[404,v],L];
-  case 'merge':return [bottom,[x,y+72],[u-64,y+72],[u-64,v-H]];
-  case 'finish':return [[x-w,y+22],[810,y+22],[810,v],L];
-  case 'cancel':return [right,[804,y],[804,v+65],[u-85,v+65],[u-85,v+H]];
-  case 'elbow':return x<u?[bottom,[x,v],L]:[[x-78,y+h],[x-78,y+72],[u+70,y+72],[u+70,v-H]];
-  case 'lefttop':return [left,[22,y],[22,47],[u,47],T];
-  case 'self':return [[x-70,y-39],[x-70,y-63],[x-178,y-63],[x-178,y],left];
-  default:
-   if(x===u)return y<v?[bottom,T]:[top,B];
-   if(y!==v)throw Error('Нужен маршрут '+a.title+' / '+b.title);
-   return x<u?[right,L]:[left,R]
- }
-}
-function connector(g,[from,to,label,mode]){
- const p=points(g.nodes[from],g.nodes[to],mode);
- let mid=0;
- if(mode)mid=1;
- if(mode==='outer'||mode==='over'||mode==='lefttop')mid=2;
- if(mode==='pass'||mode==='cancel')mid=2;
- if(mode==='data')mid=0;
-
- if(mode==='down'&&p.length===3)mid=0;
- const [[x,y],[u,v]]=p.slice(mid,mid+2);
- const vert=x===u,rot=vert&&mode? -90:0;
- const cx=(x+u)/2+(vert&&!rot?10:0),cy=(y+v)/2+(vert&&!rot?5:-7);
- const dashed=['L','l','R','r','top','bottom','lefttop','self','skip','pass','data','cancel','pin'].includes(mode);
- return '<g class="wire" data-from="'+from+'" data-to="'+to+'"><polyline points="'+p.map(v=>v.join(',')).join(' ')+'" fill="none" stroke="#111" stroke-width="1.7" '+(dashed?'stroke-dasharray="6 4"':'')+' marker-end="url(#tip)"/>'+
- (label?'<text transform="translate('+cx+' '+cy+') rotate('+rot+')" text-anchor="'+(vert&&!rot?'start':'middle')+'">'+esc(label)+'</text>':'')+'</g>'
-}
 const hashNode=(id,key)=>'#flow|'+id+'|'+key;
 const codeLink=ref=>'<a class="ref" href="#code|'+esc(ref)+'">'+esc(ref.replace('__core/__camera/__neural/mods/','').replace('__core/__camera/__neural/','').replace('|',' · '))+'</a>';
 function detail(k){
@@ -64,23 +8,23 @@ function detail(k){
   const id=e[out?1:0];
   return '<a class="jump" href="'+hashNode(current,id)+'"><span>'+esc(e[2]||(out?'Далее':'Из блока'))+'</span>'+esc(g.nodes[id].title)+' ↗</a>'
  }).join('');
- const incoming=links(false)+handoffLinks(current,k,false),outgoing=links(true)+handoffLinks(current,k,true);
+ const incoming=links(false),outgoing=links(true);
  r.innerHTML='<div class="blockhead"><span class="idtag">'+esc(g.title)+'</span><button class="compact" id="dismiss">Закрыть ×</button></div><h2 id="unitname">'+esc(n.title)+'</h2>'+
  [n.inp,n.op,n.out].map((v,j)=>'<h4>'+headers[j+1]+'</h4><p>'+esc(v)+'</p>').join('')+
- (n.go?'<a class="deep" href="#flow|'+n.go+'">Приблизить · '+esc(flows[n.go].title)+' →</a>':'')+
+ '<a class="deep" href="#flow|map|'+anchor[current+'.'+k]+'">Модуль на схеме · '+esc(parts[anchor[current+'.'+k]].title)+' ↗</a>'+
  (outgoing?'<h4>Куда дальше</h4>'+outgoing:'<h4>Конец этой ветви</h4>')+
  '<h4>Функции и код</h4>'+n.refs.map(codeLink).join('')+
  (incoming?'<h4>Откуда пришли</h4>'+incoming:'')+
  (['session','motion','stop'].includes(current)?'<a class="link" href="'+base+'/grbl_core">Внешнее ядро Pibot ↗</a>':'');
  $('dismiss').onclick=()=>r.close();
  r.querySelectorAll('a').forEach(a=>a.onclick=()=>{if(a.hash===location.hash)r.scrollTop=0});
- document.querySelectorAll('.part').forEach(el=>el.classList.toggle('selected',el.dataset.node===k&&el.dataset.flow===current));
+
  if(!r.open)r.showModal();r.scrollTop=0;$('dismiss').focus({preventScroll:true})
 }
 $('reader').onclose=()=>{
  if($('reader').open)return;
- document.querySelectorAll('.part.selected').forEach(el=>el.classList.remove('selected'));
- if(location.hash.replaceAll(/%7c/ig,'|').startsWith('#flow|'+current+'|'))history.replaceState(null,'','#flow|'+(current==='system'?'all':current))
+ mark();
+ if(/^#flow[|][^|]+[|]/.test(location.hash.replaceAll(/%7c/ig,'|')))history.replaceState(null,'','#flow')
 };
 $('reader').onclick=e=>{if(e.clientX<$('reader').getBoundingClientRect().left)$('reader').close()};
 const source=(m,start,end)=>'<pre class="source">'+m.source.slice(start-1,end).map((s,k)=>'<i>'+String(start+k).padStart(4)+'</i>  '+esc(s)).join('\n')+'</pre>';

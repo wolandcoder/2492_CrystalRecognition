@@ -1,12 +1,3 @@
-.part{text-anchor:middle;fill:white;cursor:pointer}
-.part path,.part rect{stroke:#111;stroke-width:1.65}
-.part text,.wire text,.laneName{fill:#111}
-.part:hover,.part:focus,.part.selected{fill:#111;outline:none}
-.part:hover text,.part:focus text,.part.selected text{fill:white}
-.nodeTitle{font-weight:bold;font-size:18px}
-.nodeSub{font-size:15px}
-.wire text,.laneName{font-size:15px;font-weight:500;paint-order:stroke;stroke:white;stroke-width:5;stroke-linejoin:round}
-.laneName{text-anchor:middle;font-weight:600;letter-spacing:.3px}
 .jump,.deep{display:block;border-radius:5px;margin:7px 0;padding:10px;border:1px solid #aaa;font-size:14px}
 .jump span{display:inline-block;min-width:68px;font-weight:bold;margin-right:10px}
 .deep{margin:18px 0;font-weight:600}
