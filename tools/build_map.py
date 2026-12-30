@@ -5,6 +5,11 @@ import json
 from pathlib import Path
 import re
 
+if __package__:
+    from .logic import enrich
+else:
+    from logic import enrich
+
 ROOT = Path(__file__).resolve().parents[1]
 FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -75,6 +80,7 @@ def build():
     for folder in ("__core", "tests", "tools"):
         files.extend((ROOT / folder).rglob("*.py"))
     modules = [module(p) for p in sorted(files)]
+    enrich(modules)
     sections = (ROOT / "ROADMAP.md").read_text(encoding="utf-8").split("\n## ")[1:]
     team = []
     for section in sections[:4]:
@@ -84,11 +90,14 @@ def build():
     sha = re.search(r"@([a-f0-9]{40})", (ROOT / "requirements.txt").read_text()).group(1)
     data = json.dumps(
         dict(modules=modules, team=team, sha=sha,
+             flows=json.loads((ROOT / "tools/flows.json").read_text("utf-8")),
              structure=json.loads((ROOT / "tools/structure.json").read_text("utf-8")),
              gates=sections[4].strip().splitlines()[2:]),
         ensure_ascii=False,
     )
     template = (ROOT / "tools/map.html").read_text(encoding="utf-8")
+    for asset in ("logic.css", "logic.js"):
+        template = template.replace("/*" + asset + "*/", (ROOT / "tools" / asset).read_text("utf-8"))
     html = template.replace("/*DATA*/", data.replace("<", r"\u003c"))
     (ROOT / "docs").mkdir(exist_ok=True)
     (ROOT / "docs/index.html").write_text(html, encoding="utf-8")

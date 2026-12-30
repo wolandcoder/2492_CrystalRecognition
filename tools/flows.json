@@ -1,0 +1,2810 @@
+{
+  "system": {
+    "title": "Общая схема",
+    "desc": "Оператор отдельно запускает видео и подключает станок. Обработка кадров продолжается во время движения. Для наведения программа запрашивает последний снимок данных.",
+    "cols": [
+      "Видео · каждый кадр",
+      "Интерфейс · события",
+      "Управление · по запросу"
+    ],
+    "nodes": {
+      "ui": {
+        "x": 1,
+        "y": 0,
+        "title": "Оператор и настройки",
+        "sub": "Flet · события и команды",
+        "inp": "config.json, выбор источника и действия оператора.",
+        "op": "Flet создает обработчики кнопок и клавиш, экземпляры видеопотока и Motion. Можно смотреть видео без подключения.",
+        "out": "Старт запускает задачу видео. Подключение открывает отдельный сеанс. Esc доступен во время операции.",
+        "refs": [
+          "gui.py|main",
+          "__core/__camera/config_service.py|ConfigService.load",
+          "__core/__camera/config_models.py|AppConfig.validate",
+          "gui.py|main._on_keyboard",
+          "gui.py|main._on_stop",
+          "gui.py|main.on_settings",
+          "gui.py|main.on_settings._save_settings",
+          "gui.py|main.on_settings._enforce_deps"
+        ],
+        "go": "tasks"
+      },
+      "input": {
+        "x": 0,
+        "y": 0,
+        "title": "Камера или файл",
+        "sub": "Кадр BGR + время",
+        "inp": "Индекс камеры или MP4 и режим повтора.",
+        "op": "Задача интерфейса ждет чтения и обработки одного кадра в рабочем потоке. Время фиксируется до чтения.",
+        "out": "Изображение и признак перезапуска поступают в обработку.",
+        "refs": [
+          "gui.py|main._do_start",
+          "gui.py|main._stream_loop",
+          "gui.py|_StreamEngine.read_and_encode",
+          "__core/__camera/video_source.py|VideoSourceFactory.from_config"
+        ],
+        "go": "video"
+      },
+      "cv": {
+        "x": 0,
+        "y": 1,
+        "title": "Обработка кадра",
+        "sub": "Треки → ПИН → сетка → цель",
+        "inp": "Кадр, профиль детектора, калибровка и номер закрепленного трека.",
+        "op": "Менеджер по очереди вызывает включенные модули. Для каждого кадра создается новый FrameContext.",
+        "out": "Кадр с разметкой и словарь shared возвращаются движку.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager.apply",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_pin.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_nearest.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_movement.py|Mod.apply"
+        ],
+        "go": "vision"
+      },
+      "share": {
+        "x": 1,
+        "y": 1,
+        "title": "Последний снимок",
+        "sub": "last_shared + captured_at",
+        "inp": "Результаты одного кадра и время начала чтения.",
+        "op": "Движок заменяет снимок целиком. Очереди целей нет. Обработчик движения проверяет активный источник, паузу и актуальность запроса ПИН.",
+        "out": "При запросе цели движок отдает снимок или пустой словарь. Само обновление движение не запускает.",
+        "refs": [
+          "gui.py|_StreamEngine.read_and_encode",
+          "gui.py|main._live_frame",
+          "__core/__movement/cycle.py|fresh_target"
+        ],
+        "go": "target"
+      },
+      "screen": {
+        "x": 0,
+        "y": 2,
+        "title": "Изображение на экране",
+        "sub": "JPEG в окне оператора",
+        "inp": "Кадр с подписями и признак потери ПИН.",
+        "op": "После обновления снимка движок кодирует JPEG. Вне паузы интерфейс обновляет изображение и состояние кнопки ПИН.",
+        "out": "Оператор может закрепить выбранный номер для следующих кадров.",
+        "refs": [
+          "gui.py|main._stream_loop",
+          "gui.py|main.on_pin",
+          "gui.py|main.on_capture",
+          "gui.py|main.on_pause"
+        ],
+        "go": "video"
+      },
+      "session": {
+        "x": 2,
+        "y": 0,
+        "title": "Сеанс PiBot",
+        "sub": "Симулятор или FluidNC",
+        "inp": "Профиль движения и запрос на подключение.",
+        "op": "Motion открывает адаптер и читает машинные координаты. На стенде требуется сверка позиции.",
+        "out": "Доступные команды зависят от состояния сеанса и подтверждения позиции.",
+        "refs": [
+          "gui.py|main._on_mach_connect",
+          "__core/__movement/__init__.py|Motion.connect",
+          "__core/__movement/transport.py|PiBot.connect",
+          "__core/__movement/__init__.py|Motion.confirm_position"
+        ],
+        "go": "session"
+      },
+      "action": {
+        "x": 2,
+        "y": 1,
+        "title": "Выбор операции",
+        "sub": "Ручной режим или автоцикл",
+        "inp": "Кнопка оператора, состояние сеанса, для наведения также данные зрения.",
+        "op": "Ручной подвод проверяет одну цель. Автоцикл повторяет поиск и перенос. Ручной шаг оси и команды сетки обходятся без распознавания.",
+        "out": "Одна операция передается рабочему потоку. Занятый интерфейс отбрасывает конкурирующий запрос.",
+        "refs": [
+          "gui.py|main._on_goto_crystal",
+          "gui.py|main._on_cycle_toggle",
+          "gui.py|main._operate",
+          "gui.py|main._mach_jog",
+          "__core/__movement/cycle.py|run_cycle",
+          "gui.py|main._on_grid_step",
+          "gui.py|main._jog_handler"
+        ],
+        "go": "cycle"
+      },
+      "drive": {
+        "x": 2,
+        "y": 2,
+        "title": "Ход и вакуум",
+        "sub": "Motion → PiBot → ядро",
+        "inp": "Координаты, подача или состояние насоса.",
+        "op": "Motion проверяет ход. Адаптер передает ядру абсолютную точку и сверяет ответ. Насос получает отдельную команду.",
+        "out": "Сеанс возвращает положение осей или ошибку. Удержание кристалла датчиком не подтверждается.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion._move",
+          "__core/__movement/__init__.py|Motion.set_pump",
+          "__core/__movement/transport.py|PiBot.move",
+          "__core/__movement/transport.py|PiBot.pump",
+          "__core/__movement/transport.py|PiBot.position"
+        ],
+        "go": "motion"
+      },
+      "result": {
+        "x": 1,
+        "y": 2,
+        "title": "Статус и результат",
+        "sub": "Оси, ячейка, проверка выкладки",
+        "inp": "Ответ операции, обновления цикла и ошибки.",
+        "op": "Рабочий поток передает этапы через call_soon_threadsafe. После операции интерфейс обновляет положение, сетку и доступность команд.",
+        "out": "Оператор видит статус. Фактическую выкладку он проверяет отдельно.",
+        "refs": [
+          "gui.py|main._report_cycle",
+          "gui.py|main._operate",
+          "gui.py|main._update_dro_display",
+          "gui.py|main._update_grid_display"
+        ],
+        "go": "grid"
+      }
+    },
+    "edges": [
+      [
+        "ui",
+        "input",
+        "Старт",
+        ""
+      ],
+      [
+        "ui",
+        "session",
+        "Связь",
+        ""
+      ],
+      [
+        "input",
+        "cv",
+        "BGR",
+        ""
+      ],
+      [
+        "cv",
+        "share",
+        "shared",
+        ""
+      ],
+      [
+        "cv",
+        "screen",
+        "JPEG",
+        ""
+      ],
+      [
+        "screen",
+        "input",
+        "Следующий кадр · ПИН",
+        "L"
+      ],
+      [
+        "session",
+        "action",
+        "Готов",
+        ""
+      ],
+      [
+        "share",
+        "action",
+        "По запросу",
+        ""
+      ],
+      [
+        "action",
+        "drive",
+        "Команда",
+        ""
+      ],
+      [
+        "drive",
+        "result",
+        "MPos",
+        ""
+      ]
+    ]
+  },
+  "tasks": {
+    "title": "Параллельные задачи",
+    "desc": "Столбцы показывают независимые задачи, а не общий порядок строк. Видеопоток ждет свой рабочий вызов. Управление ждет свою операцию. Цикл событий в это время принимает другие события, включая Стоп.",
+    "cols": [
+      "Задача видео",
+      "Цикл событий Flet",
+      "Операция Motion"
+    ],
+    "nodes": {
+      "ui": {
+        "x": 1,
+        "y": 0,
+        "title": "Обработчики окна",
+        "sub": "asyncio и события страницы",
+        "inp": "Клавиатура, кнопки, выбор источника и настройки.",
+        "op": "Предпросмотр, сканирование и чтение параметров файла могут ждать рабочий поток. Старт создает задачу видео. Команды запускаются по отдельным событиям.",
+        "out": "Работа передается исполнителям. При ожидании одного обработчика остальные могут продолжать работу.",
+        "refs": [
+          "gui.py|main",
+          "gui.py|main._on_keyboard",
+          "gui.py|main.on_cam_preview",
+          "gui.py|main.on_scan_cameras",
+          "gui.py|main.on_browse",
+          "gui.py|main._update_file_info",
+          "gui.py|main.on_settings",
+          "gui.py|main.on_settings._enforce_deps",
+          "gui.py|main.on_settings._save_settings"
+        ],
+        "go": "system"
+      },
+      "task": {
+        "x": 0,
+        "y": 0,
+        "title": "Задача потока",
+        "sub": "asyncio.ensure_future",
+        "inp": "Успешное открытие источника.",
+        "op": "Цикл видео вызывает run_in_executor и ждет один read_and_encode. Параллельного запуска следующего кадра здесь нет.",
+        "out": "Рабочий поток читает и обрабатывает один кадр.",
+        "refs": [
+          "gui.py|main._do_start",
+          "gui.py|main._stream_loop",
+          "gui.py|main.on_restart"
+        ],
+        "go": "video"
+      },
+      "frame": {
+        "x": 0,
+        "y": 1,
+        "title": "Рабочий поток видео",
+        "sub": "Чтение и обработка",
+        "inp": "Кадр источника и контекст.",
+        "op": "Менеджер при необходимости отдает копию детектору в отдельный пул. Ждет Future или тайм-аут. Остальные модули идут последовательно.",
+        "out": "Движок заменяет last_shared. Результат кодирования возвращается задаче видео.",
+        "refs": [
+          "gui.py|_StreamEngine.read_and_encode",
+          "__core/__camera/__neural/manager.py|NeuralManager._apply_one",
+          "__core/__camera/__neural/manager.py|NeuralManager.set_mod_isolation"
+        ],
+        "go": "manager"
+      },
+      "display": {
+        "x": 0,
+        "y": 2,
+        "title": "Возврат в Flet",
+        "sub": "Завершение await",
+        "inp": "JPEG или None.",
+        "op": "Вне паузы обновляется окно. При нормальной работе задача ждет интервал и снова запрашивает кадр. При None завершается.",
+        "out": "Следующая итерация или закрытие потока.",
+        "refs": [
+          "gui.py|main._stream_loop",
+          "gui.py|main.on_pause",
+          "gui.py|main.on_capture",
+          "gui.py|main._do_stop"
+        ],
+        "go": "video"
+      },
+      "shared": {
+        "x": 1,
+        "y": 1,
+        "title": "Снимок для наведения",
+        "sub": "last_shared",
+        "inp": "Словарь результатов последнего кадра.",
+        "op": "_live_frame читает снимок без очереди. Ручной подвод проверяет его до _operate, автоцикл повторяет чтение внутри рабочего потока.",
+        "out": "Проверенная цель при ручном подводе либо наблюдение для поиска в цикле.",
+        "refs": [
+          "gui.py|main._live_frame",
+          "gui.py|main._on_goto_crystal",
+          "__core/__movement/cycle.py|fresh_target"
+        ],
+        "go": "target"
+      },
+      "op": {
+        "x": 2,
+        "y": 0,
+        "title": "Одна операция",
+        "sub": "busy и asyncio.to_thread",
+        "inp": "Запрос оператора.",
+        "op": "_operate возвращается при занятом интерфейсе. При свободном запускает fn в рабочем потоке и ожидает результат. Блокировка Motion не создает очередь запросов.",
+        "out": "Исполнение команды с возможностью передачи прогресса.",
+        "refs": [
+          "gui.py|main._operate",
+          "gui.py|main._on_cycle_toggle",
+          "__core/__movement/__init__.py|Motion.exclusive"
+        ],
+        "go": "motion"
+      },
+      "cycle": {
+        "x": 2,
+        "y": 1,
+        "title": "Рабочий поток Motion",
+        "sub": "Ручной ход или run_cycle",
+        "inp": "Параметры операции и при необходимости снимок.",
+        "op": "run_cycle резервирует станок и вызывает read_frame при поиске. О ходе работы сообщает через call_soon_threadsafe. Обычный шаг оси не читает видео.",
+        "out": "События прогресса и результат либо исключение.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "gui.py|main._on_cycle_toggle",
+          "gui.py|main._report_cycle",
+          "__core/__movement/__init__.py|Motion._move"
+        ],
+        "go": "cycle"
+      },
+      "done": {
+        "x": 2,
+        "y": 2,
+        "title": "Обновление окна",
+        "sub": "Прогресс или завершение",
+        "inp": "Событие этапа либо завершение await.",
+        "op": "_report_cycle обновляет журнал и сетку. В finally обработчик _operate снимает busy и обновляет время последней операции.",
+        "out": "Окно принимает следующую операцию после снятия busy.",
+        "refs": [
+          "gui.py|main._report_cycle",
+          "gui.py|main._operate",
+          "gui.py|main._cycle_progress"
+        ],
+        "go": ""
+      },
+      "stop": {
+        "x": 1,
+        "y": 2,
+        "title": "Стоп вне очереди",
+        "sub": "cancelled.set()",
+        "inp": "Отдельное действие оператора во время работы.",
+        "op": "Обработчик не ждет освобождения busy. Он устанавливает событие отмены и отдельно вызывает motion.stop. Обычный выход из видео также отключает сеанс.",
+        "out": "Сеанс блокируется, цикл обнаруживает отмену или потерю связи.",
+        "refs": [
+          "gui.py|main._on_stop",
+          "__core/__movement/__init__.py|Motion.stop",
+          "__core/__movement/cycle.py|run_cycle.pause",
+          "gui.py|main._on_mach_disconnect"
+        ],
+        "go": "stop"
+      }
+    },
+    "edges": [
+      [
+        "ui",
+        "task",
+        "Старт",
+        ""
+      ],
+      [
+        "ui",
+        "op",
+        "Команда",
+        ""
+      ],
+      [
+        "task",
+        "frame",
+        "await",
+        ""
+      ],
+      [
+        "frame",
+        "shared",
+        "Запись",
+        ""
+      ],
+      [
+        "frame",
+        "display",
+        "JPEG",
+        ""
+      ],
+      [
+        "display",
+        "task",
+        "Повтор",
+        "L"
+      ],
+      [
+        "op",
+        "cycle",
+        "await",
+        ""
+      ],
+      [
+        "shared",
+        "cycle",
+        "По запросу",
+        ""
+      ],
+      [
+        "cycle",
+        "done",
+        "Отчет",
+        ""
+      ],
+      [
+        "stop",
+        "cycle",
+        "Отмена",
+        "cancel"
+      ]
+    ]
+  },
+  "video": {
+    "title": "Цикл видео",
+    "desc": "В цикле интерфейса одновременно ожидается только один read_and_encode. Пауза оставляет чтение включенным. Остановка потока закрывает и сеанс управления.",
+    "cols": [
+      "Источник",
+      "Один вызов движка",
+      "Интерфейс"
+    ],
+    "nodes": {
+      "start": {
+        "x": 0,
+        "y": 0,
+        "title": "Запуск потока",
+        "sub": "Настройки → источник",
+        "inp": "Выбор камеры или файла, модули профиля.",
+        "op": "Запуск открывает источник и создает менеджер. При ошибке запуска задача чтения не создается.",
+        "out": "Успешный запуск планирует _stream_loop через ensure_future.",
+        "refs": [
+          "gui.py|main.on_start_stop",
+          "gui.py|main._do_start",
+          "gui.py|_StreamEngine.start",
+          "gui.py|main._stream_loop",
+          "__core/__camera/video_source.py|VideoSourceFactory.from_config"
+        ],
+        "go": ""
+      },
+      "read": {
+        "x": 0,
+        "y": 1,
+        "title": "Чтение кадра",
+        "sub": "captured_at → read()",
+        "inp": "Открытый источник и таймер.",
+        "op": "Файл с повтором возвращается к началу после конца записи. Успешный повтор помечается restarted. Камера читает очередной кадр.",
+        "out": "Результат чтения или ошибка.",
+        "refs": [
+          "__core/__camera/video_source.py|CameraVideoSource.read",
+          "__core/__camera/video_source.py|FileVideoSource.read",
+          "gui.py|_StreamEngine.read_and_encode"
+        ],
+        "go": ""
+      },
+      "valid": {
+        "x": 0,
+        "y": 2,
+        "title": "Кадр получен?",
+        "sub": "",
+        "inp": "Результат read().",
+        "op": "Исключение, пустой кадр или отрицательный ok останавливают чтение.",
+        "out": "Исправный кадр передается в обработку. Иначе цикл завершается.",
+        "refs": [
+          "gui.py|_StreamEngine.read_and_encode"
+        ],
+        "go": ""
+      },
+      "end": {
+        "x": 0,
+        "y": 3,
+        "title": "Завершение",
+        "sub": "Отмена и освобождение",
+        "inp": "Конец, ошибка, остановка или отмена задачи.",
+        "op": "При выходе из цикла открытый сеанс отключается. Движок освобождает источник и менеджер. Явная остановка еще отменяет задачу и ждет ее завершения.",
+        "out": "Интерфейс возвращается к состоянию запуска.",
+        "refs": [
+          "gui.py|main._do_stop",
+          "gui.py|main._on_mach_disconnect",
+          "gui.py|_StreamEngine._stop_internal",
+          "__core/__camera/__neural/manager.py|NeuralManager.shutdown"
+        ],
+        "go": "stop"
+      },
+      "ctx": {
+        "x": 1,
+        "y": 2,
+        "title": "Подготовка контекста",
+        "sub": "FrameContext",
+        "inp": "Кадр, размер, номер, ПИН и restarted.",
+        "op": "При выбранном режиме поворот выполняется до обработки. Копия сохраняется для калибровки. В shared записываются scene_reset и _pin_request.",
+        "out": "Изображение и контекст передаются менеджеру.",
+        "refs": [
+          "gui.py|_StreamEngine.read_and_encode",
+          "gui.py|_StreamEngine._apply_transform",
+          "__core/__camera/__neural/base.py|FrameContext.reserve_text_lines"
+        ],
+        "go": "calibration"
+      },
+      "mods": {
+        "x": 1,
+        "y": 1,
+        "title": "Модули зрения",
+        "sub": "Вызов NeuralManager.apply",
+        "inp": "Кадр и новый контекст.",
+        "op": "Менеджер запускает выбранные этапы по порядку. При исключении всего менеджера движок берет исходный кадр. Возможен поворот после обработки.",
+        "out": "Изображение и текущие результаты обработки.",
+        "refs": [
+          "gui.py|_StreamEngine.read_and_encode",
+          "__core/__camera/__neural/manager.py|NeuralManager.apply"
+        ],
+        "go": "manager"
+      },
+      "publish": {
+        "x": 1,
+        "y": 0,
+        "title": "Публикация снимка",
+        "sub": "shared → JPEG",
+        "inp": "Ссылка на источник, кадр и словарь shared.",
+        "op": "Если источник заменен или остановлен, движок возвращает None. Иначе обновляет last_shared до кодирования JPEG.",
+        "out": "Зрение доступно через _live_frame. Для окна возвращается Base64 или None при ошибке кодирования.",
+        "refs": [
+          "gui.py|_StreamEngine.read_and_encode",
+          "gui.py|main._live_frame"
+        ],
+        "go": "target"
+      },
+      "ok": {
+        "x": 2,
+        "y": 0,
+        "title": "JPEG готов?",
+        "sub": "",
+        "inp": "Возврат рабочего потока.",
+        "op": "None завершает _stream_loop. Исключение также ведет к выходу с записью в журнал.",
+        "out": "При успешном кодировании проверяется пауза.",
+        "refs": [
+          "gui.py|main._stream_loop"
+        ],
+        "go": ""
+      },
+      "pause": {
+        "x": 2,
+        "y": 1,
+        "title": "Пауза?",
+        "sub": "",
+        "inp": "Флаг _paused.",
+        "op": "Пауза запрещает вывод нового изображения и выдачу цели, но обработка в фоне продолжается.",
+        "out": "Переход к ожиданию или обновлению страницы.",
+        "refs": [
+          "gui.py|main.on_pause",
+          "gui.py|main._stream_loop",
+          "gui.py|main._live_frame"
+        ],
+        "go": ""
+      },
+      "show": {
+        "x": 2,
+        "y": 2,
+        "title": "Обновление окна",
+        "sub": "Кадр, статус и ПИН",
+        "inp": "JPEG и particle_pin.",
+        "op": "Виджет получает изображение. При just_lost меняется подсказка ПИН.",
+        "out": "Новый кадр виден оператору.",
+        "refs": [
+          "gui.py|main._stream_loop",
+          "gui.py|main.on_pin"
+        ],
+        "go": ""
+      },
+      "sleep": {
+        "x": 2,
+        "y": 3,
+        "title": "Ожидание",
+        "sub": "asyncio.sleep",
+        "inp": "Интервал интерфейса.",
+        "op": "Задача отдает управление циклу событий. Если движок работает, запускается следующее чтение.",
+        "out": "Новый запрос к источнику.",
+        "refs": [
+          "gui.py|main._stream_loop"
+        ],
+        "go": ""
+      }
+    },
+    "edges": [
+      [
+        "start",
+        "read",
+        "",
+        ""
+      ],
+      [
+        "read",
+        "valid",
+        "",
+        ""
+      ],
+      [
+        "valid",
+        "end",
+        "Нет",
+        ""
+      ],
+      [
+        "valid",
+        "ctx",
+        "Да",
+        ""
+      ],
+      [
+        "ctx",
+        "mods",
+        "",
+        ""
+      ],
+      [
+        "mods",
+        "publish",
+        "",
+        ""
+      ],
+      [
+        "publish",
+        "ok",
+        "",
+        ""
+      ],
+      [
+        "ok",
+        "pause",
+        "Да",
+        ""
+      ],
+      [
+        "pause",
+        "show",
+        "Нет",
+        ""
+      ],
+      [
+        "show",
+        "sleep",
+        "",
+        ""
+      ],
+      [
+        "pause",
+        "sleep",
+        "Да",
+        "R"
+      ],
+      [
+        "sleep",
+        "read",
+        "Повтор",
+        "bottom"
+      ],
+      [
+        "ok",
+        "end",
+        "Нет JPEG",
+        "outer"
+      ]
+    ]
+  },
+  "manager": {
+    "title": "Очередность модулей",
+    "desc": "Пул потоков изолирует тяжелый детектор. Менеджер ждет его результат перед следующим модулем. Старая задача может продолжаться после тайм-аута, но ее копия контекста не публикуется.",
+    "cols": [
+      "Контекст кадра",
+      "Цикл по реестру",
+      "Рабочий поток"
+    ],
+    "nodes": {
+      "init": {
+        "x": 0,
+        "y": 0,
+        "title": "Список модулей",
+        "sub": "Профиль и реестр",
+        "inp": "Имена из конфигурации.",
+        "op": "Менеджер сортирует их по AVAILABLE_MODS и загружает Mod. При запуске GUI детектор получает изоляцию с ограничением времени.",
+        "out": "Список оберток, метрики и пул для изоляции.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager.__init__",
+          "__core/__camera/__neural/manager.py|NeuralManager._load_mod",
+          "__core/__camera/__neural/manager.py|NeuralManager.set_mod_isolation",
+          "gui.py|_StreamEngine.start"
+        ],
+        "go": ""
+      },
+      "more": {
+        "x": 1,
+        "y": 0,
+        "title": "Есть модуль?",
+        "sub": "",
+        "inp": "Копия списка под блокировкой.",
+        "op": "Для каждого активного модуля проверяется счетчик пропуска. Закрытый менеджер сразу возвращает кадр.",
+        "out": "Следующая обертка либо завершение прохода.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager.apply"
+        ],
+        "go": ""
+      },
+      "done": {
+        "x": 2,
+        "y": 0,
+        "title": "Возврат кадра",
+        "sub": "out + shared",
+        "inp": "Законченный проход.",
+        "op": "Менеджер записывает время обработки кадра. Изменения shared доступны вызвавшему коду.",
+        "out": "Кадр возвращается движку, просмотрщику или утилите.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager.apply",
+          "__core/__camera/__neural/metrics.py|PipelineMetrics.record_frame"
+        ],
+        "go": "vision"
+      },
+      "skip": {
+        "x": 1,
+        "y": 1,
+        "title": "Есть пауза?",
+        "sub": "",
+        "inp": "Счетчик ошибок обертки.",
+        "op": "Если счетчик положителен, уменьшить его и пропустить модуль.",
+        "out": "Переход к следующему элементу или вызов _apply_one.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|_ModWrapper.is_circuit_broken",
+          "__core/__camera/__neural/manager.py|NeuralManager.apply"
+        ],
+        "go": ""
+      },
+      "iso": {
+        "x": 1,
+        "y": 2,
+        "title": "Изоляция?",
+        "sub": "",
+        "inp": "Параметры модуля и наличие пула.",
+        "op": "Если изоляция активна, менеджер проверяет предыдущую задачу. Иначе вызывает apply напрямую.",
+        "out": "Выбран способ исполнения одного модуля.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager._apply_one"
+        ],
+        "go": ""
+      },
+      "direct": {
+        "x": 0,
+        "y": 2,
+        "title": "Прямой вызов",
+        "sub": "mod.apply(frame, context)",
+        "inp": "Текущий кадр и исходный контекст.",
+        "op": "Модуль работает синхронно и может менять данные на месте.",
+        "out": "Новый кадр или исключение.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager._apply_one"
+        ],
+        "go": "vision"
+      },
+      "worker": {
+        "x": 2,
+        "y": 2,
+        "title": "Проверка задачи",
+        "sub": "pending → submit",
+        "inp": "Состояние предыдущего Future.",
+        "op": "Если задача еще работает, записать пропуск и вернуть текущий кадр. Иначе передать копии кадра и контекста в пул.",
+        "out": "Новый Future для ожидания либо пропуск.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager._apply_one",
+          "__core/__camera/__neural/metrics.py|PipelineMetrics.record_drop"
+        ],
+        "go": ""
+      },
+      "wait": {
+        "x": 2,
+        "y": 3,
+        "title": "Ожидание результата",
+        "sub": "future.result(timeout)",
+        "inp": "Задача модуля в пуле.",
+        "op": "При успехе перенести shared и overlay_line из копии. При тайм-ауте попытаться отменить задачу и передать ошибку обработчику.",
+        "out": "Результат или ошибка возвращаются в общий обработчик.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager._apply_one"
+        ],
+        "go": ""
+      },
+      "success": {
+        "x": 1,
+        "y": 3,
+        "title": "Результат модуля",
+        "sub": "Успех или пауза после сбоя",
+        "inp": "Итог apply или ожидания.",
+        "op": "При исключении сохранить ошибку и пропуск, вернуть входной кадр и пропускать этот модуль следующие 30 проходов. При успехе записать время и сбросить счетчик.",
+        "out": "Обработка продолжается на следующем модуле.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager._apply_one",
+          "__core/__camera/__neural/metrics.py|ModMetrics.record_error",
+          "__core/__camera/__neural/manager.py|_ModWrapper.reset_circuit"
+        ],
+        "go": ""
+      },
+      "next": {
+        "x": 0,
+        "y": 3,
+        "title": "Следующий модуль",
+        "sub": "Кадр и текущий shared",
+        "inp": "Результат обработки или пропуск.",
+        "op": "После прямого вызова так же учитываются успех или ошибка. При ошибке менеджер пропускает этот модуль следующие 30 проходов. Если модуль вернул None, используется входной кадр. Прямые изменения исходного контекста не откатываются.",
+        "out": "Переход к следующему элементу списка.",
+        "refs": [
+          "__core/__camera/__neural/manager.py|NeuralManager.apply",
+          "__core/__camera/__neural/manager.py|NeuralManager._apply_one"
+        ],
+        "go": ""
+      }
+    },
+    "edges": [
+      [
+        "init",
+        "more",
+        "",
+        ""
+      ],
+      [
+        "more",
+        "done",
+        "Нет",
+        ""
+      ],
+      [
+        "more",
+        "skip",
+        "Да",
+        ""
+      ],
+      [
+        "skip",
+        "iso",
+        "Нет",
+        ""
+      ],
+      [
+        "skip",
+        "more",
+        "Да",
+        "skip"
+      ],
+      [
+        "iso",
+        "direct",
+        "Нет",
+        ""
+      ],
+      [
+        "iso",
+        "worker",
+        "Да",
+        ""
+      ],
+      [
+        "worker",
+        "wait",
+        "Запуск",
+        ""
+      ],
+      [
+        "worker",
+        "next",
+        "Занят · пропуск",
+        "pass"
+      ],
+      [
+        "wait",
+        "success",
+        "",
+        ""
+      ],
+      [
+        "success",
+        "next",
+        "Далее",
+        ""
+      ],
+      [
+        "next",
+        "more",
+        "Следующая итерация",
+        "lefttop"
+      ],
+      [
+        "direct",
+        "success",
+        "Итог",
+        "merge"
+      ]
+    ]
+  },
+  "vision": {
+    "title": "От пикселей до цели",
+    "desc": "Сплошные стрелки задают порядок вызовов. Пунктир показывает чтение из shared. ПИН и сетка используют одни центры. Выбор цели сопоставляет треки, состояние ПИН и проекции по номеру tid.",
+    "cols": [
+      "Детектор",
+      "Память треков",
+      "Выбор и вывод"
+    ],
+    "nodes": {
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "title": "Кадр BGR",
+        "sub": "Размер и тип источника",
+        "inp": "Исходное изображение и предыдущая миниатюра.",
+        "op": "Детектор уменьшает изображение, получает яркость и HSV. При повторе, смене размера или резкой смене сцены очищает треки.",
+        "out": "Изображения для поиска и флаг scene_reset.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod.apply"
+        ],
+        "go": ""
+      },
+      "macro": {
+        "x": 0,
+        "y": 1,
+        "title": "Макропрофиль?",
+        "sub": "",
+        "inp": "Профиль, тип источника и ширина.",
+        "op": "В режиме auto макро включается для файла шириной от 1280 пикселей. Явный профиль имеет приоритет.",
+        "out": "Исполняется только одна ветвь детектора.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._load_colors"
+        ],
+        "go": ""
+      },
+      "std": {
+        "x": 0,
+        "y": 2,
+        "title": "Обычный профиль",
+        "sub": "Маски → контуры",
+        "inp": "Яркость и HSV.",
+        "op": "Объединить яркие и теплые области, разделить касающиеся объекты, отфильтровать контуры и убрать дубли.",
+        "out": "Кандидаты с центром, формой и стороной.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._bin_bright",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._bin_warm",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._split_touching",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._qualify",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._nms"
+        ],
+        "go": ""
+      },
+      "large": {
+        "x": 1,
+        "y": 1,
+        "title": "Макро",
+        "sub": "Перебор порогов",
+        "inp": "Яркость, сглаженная копия и HSV.",
+        "op": "Для каждого канала и порога проверить контуры, отсортировать кандидатов и исключить близкие повторы.",
+        "out": "Кандидаты в координатах исходного кадра.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._macro"
+        ],
+        "go": ""
+      },
+      "track": {
+        "x": 1,
+        "y": 2,
+        "title": "Сопоставление треков",
+        "sub": "Центры и номера в shared",
+        "inp": "Кандидаты и треки предыдущего кадра.",
+        "op": "Обновить совпадения, отметить пропуски и создать новые треки. Измерения и прогнозы помечены раздельно.",
+        "out": "ПИН, сетка и выбор получают центры, tid, сторону и признаки стабильности.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._update_tracks",
+          "__core/__camera/__neural/mods/__particle_centers.py|_Track.update",
+          "__core/__camera/__neural/mods/__particle_centers.py|_Track.mark_miss",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod._render",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod.apply"
+        ],
+        "go": ""
+      },
+      "pin": {
+        "x": 1,
+        "y": 3,
+        "title": "Закрепление номера",
+        "sub": "Номер и блокировка в shared",
+        "inp": "particle_centers и _pin_request.",
+        "op": "Сопоставить закрепленный номер. При потере, прогнозе или сбросе сцены сохранить блокировку до снятия ПИН.",
+        "out": "Состояние и история цели попадают в shared.",
+        "refs": [
+          "gui.py|main.on_pin",
+          "__core/__camera/__neural/mods/__particle_centers_pin.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_pin.py|Mod._draw_lost_banner"
+        ],
+        "go": "target"
+      },
+      "grid": {
+        "x": 2,
+        "y": 3,
+        "title": "Проекция центров",
+        "sub": "particle_world",
+        "inp": "Из shared модуль берет particle_centers. Использует размеры кадра и калибровку. Результат ПИН для этой операции не требуется.",
+        "op": "Перевести каждый центр в координаты стола, сохраняя tid. При перспективе вычесть проекцию оптического центра.",
+        "out": "Список координат и единиц для сопоставления по tid.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod._to_world",
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod._px_to_world"
+        ],
+        "go": "calibration"
+      },
+      "nearest": {
+        "x": 2,
+        "y": 2,
+        "title": "Выбор кристалла",
+        "sub": "Треки + ПИН + проекции",
+        "inp": "Центры, ПИН и координаты по tid.",
+        "op": "Отбросить сброс сцены, блокировку, прогнозы, пропуски, нестабильные и перевернутые объекты. Найти ближайший допустимый центр в пикселях и его проекцию.",
+        "out": "Цель с координатами, углом и стороной либо отсутствие ключа.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers_nearest.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_nearest.py|Mod._draw"
+        ],
+        "go": "target"
+      },
+      "label": {
+        "x": 2,
+        "y": 1,
+        "title": "Подпись хода",
+        "sub": "particle_movement",
+        "inp": "Выбранная цель в мм и поправка трубки.",
+        "op": "Нарисовать расчетный вектор. Этот модуль не посылает команды. Motion отдельно рассчитывает ход из исходной цели.",
+        "out": "Данные для экрана либо None.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers_movement.py|Mod.apply",
+          "__core/__movement/__init__.py|Motion.move_to_crystal"
+        ],
+        "go": "motion"
+      },
+      "out": {
+        "x": 2,
+        "y": 0,
+        "title": "Возврат в движок",
+        "sub": "Кадр и shared",
+        "inp": "Кадр после включенных модулей.",
+        "op": "Если включен HUD, он наносит служебные подписи последним. Затем управление возвращается из менеджера.",
+        "out": "Движок обновляет снимок и готовит JPEG.",
+        "refs": [
+          "__core/__camera/__neural/mods/__hud_info.py|Mod.apply",
+          "__core/__camera/__neural/manager.py|NeuralManager.apply",
+          "gui.py|_StreamEngine.read_and_encode"
+        ],
+        "go": "video"
+      }
+    },
+    "edges": [
+      [
+        "frame",
+        "macro",
+        "",
+        ""
+      ],
+      [
+        "macro",
+        "std",
+        "Нет",
+        ""
+      ],
+      [
+        "macro",
+        "large",
+        "Да",
+        ""
+      ],
+      [
+        "large",
+        "track",
+        "",
+        ""
+      ],
+      [
+        "std",
+        "track",
+        "",
+        ""
+      ],
+      [
+        "track",
+        "pin",
+        "Центры",
+        ""
+      ],
+      [
+        "pin",
+        "grid",
+        "Далее",
+        ""
+      ],
+      [
+        "grid",
+        "nearest",
+        "Проекции",
+        ""
+      ],
+      [
+        "track",
+        "nearest",
+        "Центры",
+        "data"
+      ],
+      [
+        "pin",
+        "nearest",
+        "ПИН",
+        "pin"
+      ],
+      [
+        "nearest",
+        "label",
+        "Цель",
+        ""
+      ],
+      [
+        "label",
+        "out",
+        "",
+        ""
+      ]
+    ]
+  },
+  "target": {
+    "title": "Допуск цели к движению",
+    "desc": "Детектор может рисовать прогноз. Для движения требуется новое измерение. Ручной подвод проверяет один снимок, автоцикл повторяет запрос до истечения времени поиска.",
+    "cols": [
+      "Наблюдение",
+      "Проверки",
+      "Решение"
+    ],
+    "nodes": {
+      "begin": {
+        "x": 0,
+        "y": 0,
+        "title": "Запрос цели",
+        "sub": "Ручной или автоматический",
+        "inp": "Кнопка подвода или поиск внутри run_cycle.",
+        "op": "Для ручного запроса берется время последней операции. Для автоцикла отсчет начинается после выдержки.",
+        "out": "Граница времени since и запрос _live_frame.",
+        "refs": [
+          "gui.py|main._on_goto_crystal",
+          "__core/__movement/cycle.py|run_cycle"
+        ],
+        "go": ""
+      },
+      "live": {
+        "x": 1,
+        "y": 0,
+        "title": "Поток допустим?",
+        "sub": "",
+        "inp": "Состояние окна, источник, запрос ПИН.",
+        "op": "Поток должен работать вне паузы. Запрос ПИН должен совпасть со снимком. На стенде нужна выбранная камера без преобразований и подтвержденная привязка.",
+        "out": "Текущий снимок либо пустой словарь.",
+        "refs": [
+          "gui.py|main._live_frame"
+        ],
+        "go": "video"
+      },
+      "time": {
+        "x": 1,
+        "y": 1,
+        "title": "Цель свежая?",
+        "sub": "",
+        "inp": "particle_nearest, captured_at, since.",
+        "op": "Нужна цель из кадра после since. Возраст по монотонным часам должен быть от нуля до половины секунды.",
+        "out": "Передача цели на проверку типа или отказ.",
+        "refs": [
+          "__core/__movement/cycle.py|fresh_target"
+        ],
+        "go": ""
+      },
+      "valid": {
+        "x": 1,
+        "y": 2,
+        "title": "Цель подходит?",
+        "sub": "",
+        "inp": "Сторона, единицы, стабильность, ПИН и scene_reset.",
+        "op": "Проверить top, mm и stable. Исключить смену сцены, потерю закрепления и несовпадение tid с активным ПИН или запросом.",
+        "out": "Проверенная цель или None.",
+        "refs": [
+          "__core/__movement/cycle.py|fresh_target",
+          "__core/__camera/__neural/mods/__particle_centers_pin.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_nearest.py|Mod.apply"
+        ],
+        "go": "vision"
+      },
+      "ok": {
+        "x": 1,
+        "y": 3,
+        "title": "Передача в Motion",
+        "sub": "x, y и при необходимости angle",
+        "inp": "Проверенная цель.",
+        "op": "Ручной режим передает x и y через _operate. Автоцикл проверяет отмену и может отдельно довернуть ось A.",
+        "out": "Расчет перемещения X/Z и проверка допустимости команды.",
+        "refs": [
+          "gui.py|main._on_goto_crystal",
+          "__core/__movement/cycle.py|run_cycle",
+          "__core/__movement/__init__.py|Motion.move_to_crystal"
+        ],
+        "go": "motion"
+      },
+      "no": {
+        "x": 2,
+        "y": 1,
+        "title": "Нет цели",
+        "sub": "fresh_target → None",
+        "inp": "Пустой снимок или не прошедшее проверку наблюдение.",
+        "op": "Если поток недоступен, _live_frame дает пустой словарь. Если нет свежей цели, fresh_target возвращает None. При отказе по стороне или ПИН действует тот же порядок.",
+        "out": "Решение о повторе принимает вызывающий код.",
+        "refs": [
+          "__core/__movement/cycle.py|fresh_target",
+          "gui.py|main._on_goto_crystal",
+          "__core/__movement/cycle.py|run_cycle"
+        ],
+        "go": ""
+      },
+      "again": {
+        "x": 2,
+        "y": 2,
+        "title": "Повтор возможен?",
+        "sub": "",
+        "inp": "Режим работы и время ожидания.",
+        "op": "Только внутри поиска автоцикла, пока время не истекло, pause проверяет отмену и связь при ожидании 30 мс.",
+        "out": "Следующий снимок с прежним since либо завершение запроса.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "__core/__movement/cycle.py|run_cycle.pause"
+        ],
+        "go": "cycle"
+      },
+      "fail": {
+        "x": 2,
+        "y": 3,
+        "title": "Подвода нет",
+        "sub": "Сообщение или исключение",
+        "inp": "Ручной запрос, тайм-аут, отмена или разрыв связи.",
+        "op": "При тайм-ауте выбрасывается TimeoutError. Отмена на выдержке вызывает RuntimeError. Ручной отказ возвращает управление окну.",
+        "out": "Команда к другой цели не создается. Уже переданная команда сама не отменяется.",
+        "refs": [
+          "gui.py|main._on_goto_crystal",
+          "gui.py|main._operate",
+          "__core/__movement/cycle.py|run_cycle.pause"
+        ],
+        "go": "stop"
+      }
+    },
+    "edges": [
+      [
+        "begin",
+        "live",
+        "",
+        ""
+      ],
+      [
+        "live",
+        "time",
+        "Да",
+        ""
+      ],
+      [
+        "live",
+        "no",
+        "Нет",
+        "down"
+      ],
+      [
+        "time",
+        "no",
+        "Нет",
+        ""
+      ],
+      [
+        "time",
+        "valid",
+        "Да",
+        ""
+      ],
+      [
+        "valid",
+        "ok",
+        "Да",
+        ""
+      ],
+      [
+        "valid",
+        "again",
+        "Нет",
+        ""
+      ],
+      [
+        "no",
+        "again",
+        "",
+        ""
+      ],
+      [
+        "again",
+        "fail",
+        "Нет",
+        ""
+      ],
+      [
+        "again",
+        "live",
+        "Да",
+        "R"
+      ]
+    ]
+  },
+  "cycle": {
+    "title": "Автоматический перенос",
+    "desc": "Внешний цикл проходит ячейки. Внутренний ждет свежую цель после возврата к точке поиска. Отмена и потеря связи проверяются между действиями. Ошибка до grid_next оставляет курсор на месте.",
+    "cols": [
+      "Поиск",
+      "Перенос",
+      "Завершение"
+    ],
+    "nodes": {
+      "go": {
+        "x": 0,
+        "y": 0,
+        "title": "Условия запуска",
+        "sub": "Связь, поток, свободный сеанс",
+        "inp": "Оператор запрашивает автоцикл.",
+        "op": "GUI проверяет busy, подключение и _live_frame. run_cycle резервирует Motion, проверяет допуски стенда и незаполненную сетку. Сохраняет начальную позицию.",
+        "out": "Успешный запуск открывает цикл. При отказе управление возвращается окну.",
+        "refs": [
+          "gui.py|main._on_cycle_toggle",
+          "gui.py|main._operate",
+          "__core/__movement/__init__.py|Motion.exclusive",
+          "__core/__movement/cycle.py|run_cycle"
+        ],
+        "go": "session"
+      },
+      "home": {
+        "x": 0,
+        "y": 1,
+        "title": "Возврат к поиску",
+        "sub": "Y → X/Z → при необходимости A",
+        "inp": "Начальная позиция, safe_y и align_a.",
+        "op": "Поднять трубку, вернуться в исходную точку и при включенной опции вернуть угол. Выдержать settle_s и запомнить since.",
+        "out": "Время начала поиска для текущей ячейки.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "__core/__movement/cycle.py|run_cycle.pause",
+          "__core/__movement/__init__.py|Motion.move_to"
+        ],
+        "go": ""
+      },
+      "see": {
+        "x": 0,
+        "y": 2,
+        "title": "Есть цель?",
+        "sub": "",
+        "inp": "read_frame() и since.",
+        "op": "Проверить последнее наблюдение через fresh_target. Движок продолжает читать видео независимо от этого цикла.",
+        "out": "Устойчивая цель для захвата либо переход к проверке срока.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "__core/__movement/cycle.py|fresh_target",
+          "gui.py|main._live_frame"
+        ],
+        "go": "target"
+      },
+      "limit": {
+        "x": 0,
+        "y": 3,
+        "title": "Время вышло?",
+        "sub": "",
+        "inp": "Монотонное время, since и search_timeout_s.",
+        "op": "По истечении времени поиска прервать цикл. Иначе ждать 30 мс с проверкой отмены и связи.",
+        "out": "Повтор чтения или TimeoutError.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "__core/__movement/cycle.py|run_cycle.pause"
+        ],
+        "go": ""
+      },
+      "abort": {
+        "x": 1,
+        "y": 3,
+        "title": "Прерывание",
+        "sub": "Ошибка в журнале",
+        "inp": "Тайм-аут, отмена во время pause, потеря сеанса или исключение операции.",
+        "op": "Исключение покидает run_cycle и освобождает блокировку. _operate показывает причину. Отката механических действий или автоматической проверки вакуума нет.",
+        "out": "Прерванная выкладка не продвигает курсор. Оператор сверяет фактическое состояние.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle.pause",
+          "__core/__movement/cycle.py|run_cycle",
+          "gui.py|main._operate",
+          "__core/__movement/__init__.py|Motion.exclusive"
+        ],
+        "go": "stop"
+      },
+      "pick": {
+        "x": 1,
+        "y": 2,
+        "title": "Подвод и захват",
+        "sub": "X/Z → угол → Y → насос",
+        "inp": "Координаты, угол кристалла и профиль.",
+        "op": "Прибавить смещение трубки, опционально повернуть A на отрицательный угол цели, опустить Y, включить вакуум и выдержать паузу.",
+        "out": "После выдержки трубка поднимается на safe_y.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "__core/__movement/__init__.py|Motion.move_to_crystal",
+          "__core/__movement/__init__.py|Motion.move_relative",
+          "__core/__movement/__init__.py|Motion.set_pump"
+        ],
+        "go": "motion"
+      },
+      "place": {
+        "x": 1,
+        "y": 1,
+        "title": "Выкладка",
+        "sub": "Ячейка → Y → насос выкл.",
+        "inp": "Поднятая трубка и текущие строка и столбец.",
+        "op": "Перейти к ячейке, опустить Y, выключить вакуум, выдержать паузу и снова поднять Y. Проверить отмену.",
+        "out": "Только после этих действий перейти к обновлению курсора.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "__core/__movement/__init__.py|Motion.move_to_grid",
+          "__core/__movement/__init__.py|Motion.grid_coords",
+          "__core/__movement/cycle.py|run_cycle.pause"
+        ],
+        "go": "grid"
+      },
+      "advance": {
+        "x": 1,
+        "y": 0,
+        "title": "Смена ячейки",
+        "sub": "grid_next и count + 1",
+        "inp": "Завершенная последовательность команд.",
+        "op": "Курсор переходит вправо или на новую строку. На последней ячейке устанавливается finished. Счетчик увеличивается и для последней выкладки.",
+        "out": "Состояние сетки определяет продолжение цикла.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.grid_next",
+          "__core/__movement/cycle.py|run_cycle"
+        ],
+        "go": "grid"
+      },
+      "full": {
+        "x": 2,
+        "y": 0,
+        "title": "Сетка полна?",
+        "sub": "",
+        "inp": "grid.finished после выкладки.",
+        "op": "Цикл проверяет условие перед следующей итерацией. Если остались ячейки, поиск начинается заново.",
+        "out": "Возврат к исходной точке или выход из цикла.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "__core/__movement/__init__.py|Motion.grid_next"
+        ],
+        "go": ""
+      },
+      "finish": {
+        "x": 2,
+        "y": 1,
+        "title": "Конец цикла",
+        "sub": "Количество последовательностей",
+        "inp": "Сетка заполнена.",
+        "op": "Вернуть count и освободить Motion. Интерфейс обновляет сетку и предлагает проверить выкладку.",
+        "out": "Счетчик описывает выполненные последовательности команд. Захват и попадание проверяет оператор.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle",
+          "gui.py|main._operate",
+          "gui.py|main._report_cycle"
+        ],
+        "go": ""
+      },
+      "event": {
+        "x": 2,
+        "y": 2,
+        "title": "Отмена или сбой",
+        "sub": "Esc, ALARM, разрыв связи",
+        "inp": "Действие оператора или ошибка текущего шага.",
+        "op": "Остановка помечает сеанс, pause проверяет связь и отмену. Любая исключительная ситуация может прервать текущую итерацию.",
+        "out": "Исключение передается обработчику операции.",
+        "refs": [
+          "__core/__movement/cycle.py|run_cycle.pause",
+          "gui.py|main._on_stop",
+          "__core/__movement/transport.py|PiBot._alarm",
+          "__core/__movement/__init__.py|Motion.stop"
+        ],
+        "go": "stop"
+      }
+    },
+    "edges": [
+      [
+        "go",
+        "home",
+        "",
+        ""
+      ],
+      [
+        "home",
+        "see",
+        "",
+        ""
+      ],
+      [
+        "see",
+        "pick",
+        "Да",
+        ""
+      ],
+      [
+        "see",
+        "limit",
+        "Нет",
+        ""
+      ],
+      [
+        "limit",
+        "see",
+        "Нет · 30 мс",
+        "L"
+      ],
+      [
+        "limit",
+        "abort",
+        "Да",
+        ""
+      ],
+      [
+        "pick",
+        "place",
+        "",
+        ""
+      ],
+      [
+        "place",
+        "advance",
+        "",
+        ""
+      ],
+      [
+        "advance",
+        "full",
+        "",
+        ""
+      ],
+      [
+        "full",
+        "finish",
+        "Да",
+        ""
+      ],
+      [
+        "full",
+        "home",
+        "Нет · новая ячейка",
+        "top"
+      ],
+      [
+        "event",
+        "abort",
+        "Сбой",
+        "down"
+      ]
+    ]
+  },
+  "session": {
+    "title": "Подключение и допуск",
+    "desc": "Симулятор и реальный контроллер используют один адаптер. Подключение, подтверждение позиции и разрешение автоматического переноса проверяются на разных этапах.",
+    "cols": [
+      "Режим",
+      "Открытие сеанса",
+      "Доступ к операциям"
+    ],
+    "nodes": {
+      "mode": {
+        "x": 0,
+        "y": 0,
+        "title": "Симулятор?",
+        "sub": "",
+        "inp": "Профиль movement и одноразовое согласие в окне.",
+        "op": "Проверить настройки, отсутствие открытого сеанса и свободный Motion. При симуляции физический порт не нужен.",
+        "out": "Выбор режима GrblCore.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.configure",
+          "gui.py|main._on_mach_connect",
+          "__core/__movement/__init__.py|Motion.connect"
+        ],
+        "go": ""
+      },
+      "allow": {
+        "x": 0,
+        "y": 1,
+        "title": "Есть допуск?",
+        "sub": "",
+        "inp": "hardware_verified и allow_unlock.",
+        "op": "Перед реальным подключением нужны оба признака, поскольку ядро отправляет разблокировку при connect.",
+        "out": "Разрешение открыть соединение либо отказ.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.connect",
+          "gui.py|main._on_mach_connect"
+        ],
+        "go": ""
+      },
+      "deny": {
+        "x": 0,
+        "y": 2,
+        "title": "Отказ в запуске",
+        "sub": "Возврат в окно",
+        "inp": "Нет допуска, некорректный профиль или ошибка связи.",
+        "op": "Ошибка до создания сеанса не открывает порт. При ошибке подключения созданная сессия закрывается.",
+        "out": "Текст ошибки показывается в интерфейсе.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.connect",
+          "__core/__movement/__init__.py|Motion.disconnect",
+          "gui.py|main._operate"
+        ],
+        "go": ""
+      },
+      "create": {
+        "x": 1,
+        "y": 0,
+        "title": "Создание PiBot",
+        "sub": "GrblCore с профилем FluidNC",
+        "inp": "Режим, настройки осей, насоса и порта.",
+        "op": "Адаптер создает ядро, устанавливает обработчик ALARM и проверяет профиль.",
+        "out": "Один экземпляр PiBot на сеанс.",
+        "refs": [
+          "__core/__movement/transport.py|PiBot.__init__",
+          "__core/__movement/transport.py|PiBot._alarm"
+        ],
+        "go": ""
+      },
+      "open": {
+        "x": 1,
+        "y": 1,
+        "title": "Связь с ядром",
+        "sub": "connect → проверка прошивки",
+        "inp": "Параметры созданного клиента.",
+        "op": "Ядро открывает соединение. Адаптер проверяет состояние и тип контроллера, выбирает миллиметры.",
+        "out": "Начальный запрос позиции.",
+        "refs": [
+          "__core/__movement/transport.py|PiBot.connect",
+          "__core/__movement/__init__.py|Motion.connect"
+        ],
+        "go": ""
+      },
+      "idle": {
+        "x": 1,
+        "y": 2,
+        "title": "Idle и MPos?",
+        "sub": "",
+        "inp": "Свежий статус контроллера.",
+        "op": "Нужны Idle, отсутствие тревоги и четыре конечных значения MPos.",
+        "out": "Позиция XYZA или остановка при ошибке.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.get_position",
+          "__core/__movement/transport.py|PiBot.position"
+        ],
+        "go": ""
+      },
+      "arm": {
+        "x": 2,
+        "y": 2,
+        "title": "Симуляция?",
+        "sub": "",
+        "inp": "Начальная позиция.",
+        "op": "После успешного чтения позиции Motion выставляет armed по признаку simulate.",
+        "out": "Симулятор готов. Для стенда требуется действие оператора.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.connect"
+        ],
+        "go": ""
+      },
+      "confirm": {
+        "x": 2,
+        "y": 1,
+        "title": "Сверка позиции",
+        "sub": "Подтверждение оператором",
+        "inp": "Запрос на подтверждение текущих координат.",
+        "op": "Повторно прочитать позицию и проверить пределы. Только успех устанавливает armed.",
+        "out": "Допуск к операциям либо сообщение об ошибке.",
+        "refs": [
+          "gui.py|main._confirm_position",
+          "__core/__movement/__init__.py|Motion.confirm_position",
+          "__core/__movement/__init__.py|Motion._validate_position"
+        ],
+        "go": ""
+      },
+      "ready": {
+        "x": 2,
+        "y": 0,
+        "title": "Сеанс готов",
+        "sub": "Каждый ход проверяется",
+        "inp": "Активный сеанс и armed.",
+        "op": "Команды по изображению и автоцикл имеют дополнительные проверки профиля и снимка.",
+        "out": "Доступны шаги, работа с сеткой и разрешенные операции.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion._require",
+          "__core/__movement/__init__.py|Motion._move",
+          "gui.py|main._on_cycle_toggle"
+        ],
+        "go": "motion"
+      }
+    },
+    "edges": [
+      [
+        "mode",
+        "create",
+        "Да",
+        ""
+      ],
+      [
+        "mode",
+        "allow",
+        "Нет",
+        ""
+      ],
+      [
+        "allow",
+        "deny",
+        "Нет",
+        ""
+      ],
+      [
+        "allow",
+        "create",
+        "Да",
+        "up"
+      ],
+      [
+        "create",
+        "open",
+        "",
+        ""
+      ],
+      [
+        "open",
+        "idle",
+        "",
+        ""
+      ],
+      [
+        "idle",
+        "deny",
+        "Нет",
+        ""
+      ],
+      [
+        "idle",
+        "arm",
+        "Да",
+        ""
+      ],
+      [
+        "arm",
+        "confirm",
+        "Нет",
+        ""
+      ],
+      [
+        "arm",
+        "ready",
+        "Да",
+        "side"
+      ],
+      [
+        "confirm",
+        "ready",
+        "Успех",
+        ""
+      ]
+    ]
+  },
+  "motion": {
+    "title": "Ручные команды и привод",
+    "desc": "Ручные и автоматические перемещения сходятся в Motion._move. Проверка позиции выполняется по запросу и после хода. Управление вакуумом идет по отдельной ветви.",
+    "cols": [
+      "Запрос",
+      "Проверка хода",
+      "Исполнение"
+    ],
+    "nodes": {
+      "request": {
+        "x": 0,
+        "y": 0,
+        "title": "Команда оператора",
+        "sub": "Шаг, подвод, сетка, насос",
+        "inp": "Событие окна или очередной шаг автоцикла.",
+        "op": "_operate отбрасывает повторный запрос при busy и передает работу через asyncio.to_thread. Motion резервирует сеанс без очереди.",
+        "out": "Перемещение оси, подвод по зрению, команда ячейки или насоса.",
+        "refs": [
+          "gui.py|main._operate",
+          "gui.py|main._mach_jog",
+          "gui.py|main._on_goto_crystal",
+          "gui.py|main._pump_off",
+          "__core/__movement/__init__.py|Motion.exclusive"
+        ],
+        "go": ""
+      },
+      "axes": {
+        "x": 0,
+        "y": 1,
+        "title": "Расчет точки",
+        "sub": "Абсолютная или относительная",
+        "inp": "Шаг одной оси, точка сетки либо цель из камеры.",
+        "op": "Для подвода X = x + vacuum_offset_x и Z = y + vacuum_offset_z. Значения относительные. Для сетки координаты абсолютные.",
+        "out": "Координаты и подача передаются _move.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.move_relative",
+          "__core/__movement/__init__.py|Motion.move_to_crystal",
+          "__core/__movement/__init__.py|Motion.move_to",
+          "__core/__movement/__init__.py|Motion.move_to_grid"
+        ],
+        "go": "grid"
+      },
+      "limits": {
+        "x": 1,
+        "y": 1,
+        "title": "Ход допустим?",
+        "sub": "",
+        "inp": "armed, текущий MPos, оси, подача и пределы.",
+        "op": "Проверить старт и финиш. Вместе разрешены только X и Z. Для горизонтали и A нужна безопасная высота. Для Y подача ограничивается. Нулевое смещение завершает вызов без команды.",
+        "out": "Допустимая ненулевая разность поступает адаптеру.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion._move",
+          "__core/__movement/__init__.py|Motion._validate_position",
+          "__core/__movement/__init__.py|Motion.get_position"
+        ],
+        "go": ""
+      },
+      "error": {
+        "x": 1,
+        "y": 2,
+        "title": "Отказ до хода",
+        "sub": "Исключение проверки",
+        "inp": "Недопустимый запрос.",
+        "op": "Валидация прерывает операцию до отправки хода. Ошибка чтения позиции дополнительно блокирует сеанс.",
+        "out": "Обработчик окна показывает причину.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion._move",
+          "__core/__movement/__init__.py|Motion.get_position",
+          "gui.py|main._operate"
+        ],
+        "go": ""
+      },
+      "pump": {
+        "x": 1,
+        "y": 0,
+        "title": "Команда вакуума",
+        "sub": "set_pump(on)",
+        "inp": "Состояние выхода и подтверждение позиции.",
+        "op": "Проверить armed и активный сеанс, передать флаг в PiBot.pump.",
+        "out": "Ядро меняет выход. Подтверждения удержания кристалла нет.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.set_pump",
+          "__core/__movement/transport.py|PiBot.pump"
+        ],
+        "go": ""
+      },
+      "move": {
+        "x": 2,
+        "y": 1,
+        "title": "Перемещение",
+        "sub": "PiBot.move → GrblCore",
+        "inp": "Абсолютные координаты, подача и ожидаемая длительность.",
+        "op": "Дождаться выполнения команды, запросить Idle и сравнить MPos по заданным осям.",
+        "out": "При успехе обновляется Motion.position. Исключение вызывает stop.",
+        "refs": [
+          "__core/__movement/transport.py|PiBot.move",
+          "__core/__movement/transport.py|PiBot.position",
+          "__core/__movement/__init__.py|Motion._move"
+        ],
+        "go": ""
+      },
+      "success": {
+        "x": 2,
+        "y": 0,
+        "title": "Ответ операции",
+        "sub": "Состояние интерфейса",
+        "inp": "Успешная команда насоса или ход.",
+        "op": "В цикле управление возвращается к следующему шагу. В ручном режиме _operate обновляет статус, координаты и сетку.",
+        "out": "Положение и журнал доступны оператору.",
+        "refs": [
+          "gui.py|main._operate",
+          "gui.py|main._update_dro_display",
+          "gui.py|main._refresh_workzone_local",
+          "__core/__movement/__init__.py|Motion.is_in_working_zone_local"
+        ],
+        "go": ""
+      },
+      "stop": {
+        "x": 2,
+        "y": 2,
+        "title": "Блокировка",
+        "sub": "Ошибка обмена",
+        "inp": "Ошибка движения, чтения MPos или насоса.",
+        "op": "Motion вызывает stop и передает исключение выше.",
+        "out": "Сеанс заблокирован до отключения и нового подключения.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.stop",
+          "__core/__movement/transport.py|PiBot.stop"
+        ],
+        "go": "stop"
+      }
+    },
+    "edges": [
+      [
+        "request",
+        "axes",
+        "Ход",
+        ""
+      ],
+      [
+        "request",
+        "pump",
+        "Насос",
+        ""
+      ],
+      [
+        "axes",
+        "limits",
+        "",
+        ""
+      ],
+      [
+        "limits",
+        "move",
+        "Да",
+        ""
+      ],
+      [
+        "limits",
+        "error",
+        "Нет",
+        ""
+      ],
+      [
+        "move",
+        "success",
+        "Успех",
+        ""
+      ],
+      [
+        "move",
+        "stop",
+        "Ошибка",
+        ""
+      ],
+      [
+        "pump",
+        "success",
+        "Успех",
+        ""
+      ],
+      [
+        "pump",
+        "stop",
+        "Ошибка",
+        "over"
+      ]
+    ]
+  },
+  "grid": {
+    "title": "Сетка ячеек",
+    "desc": "Курсор и положение осей хранятся отдельно. Команда «Далее» меняет только курсор. Команда шага объединяет смену ячейки и ход с восстановлением курсора при исключении.",
+    "cols": [
+      "Выбор действия",
+      "Курсор",
+      "Положение осей"
+    ],
+    "nodes": {
+      "ui": {
+        "x": 0,
+        "y": 0,
+        "title": "Управление сеткой",
+        "sub": "Окно или автоцикл",
+        "inp": "Запрос на изменение курсора или перемещение.",
+        "op": "Различаются сброс, переход к следующей ячейке, ход к текущей и совмещенный шаг.",
+        "out": "Вызывается соответствующий метод Motion.",
+        "refs": [
+          "gui.py|main._on_grid_next",
+          "gui.py|main._on_grid_reset",
+          "gui.py|main._on_grid_goto",
+          "gui.py|main._on_grid_step"
+        ],
+        "go": ""
+      },
+      "reset": {
+        "x": 0,
+        "y": 1,
+        "title": "Сброс курсора",
+        "sub": "Без движения",
+        "inp": "Текущая сетка.",
+        "op": "Установить первую строку и столбец, снять finished. Команда приводу не посылается.",
+        "out": "Интерфейс обновляет номер ячейки.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.grid_reset",
+          "gui.py|main._update_grid_display"
+        ],
+        "go": ""
+      },
+      "next": {
+        "x": 1,
+        "y": 0,
+        "title": "Продвижение",
+        "sub": "grid_next",
+        "inp": "Индексы строки и столбца, число столбцов.",
+        "op": "Вычислить следующий столбец и перенос на строку через divmod. Для step_grid до этого сохранить копию курсора.",
+        "out": "Новые индексы либо признак конца.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.grid_next",
+          "__core/__movement/__init__.py|Motion.step_grid",
+          "__core/__movement/cycle.py|run_cycle"
+        ],
+        "go": ""
+      },
+      "room": {
+        "x": 1,
+        "y": 1,
+        "title": "Есть ячейка?",
+        "sub": "",
+        "inp": "Следующий индекс и число строк.",
+        "op": "При выходе за последнюю строку установить finished и вернуть False. Иначе изменить курсор и вернуть True.",
+        "out": "При наличии ячейки обычный переход завершен без движения. Только при совмещенном шаге выполняется ход.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.grid_next",
+          "__core/__movement/__init__.py|Motion.step_grid"
+        ],
+        "go": ""
+      },
+      "end": {
+        "x": 1,
+        "y": 2,
+        "title": "Сетка пройдена",
+        "sub": "finished = True",
+        "inp": "Запрос после последней ячейки.",
+        "op": "step_grid сообщает о завершении, автоцикл выходит после учета последней выкладки.",
+        "out": "Следующий ход в заполненную сетку запрещен.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.grid_next",
+          "__core/__movement/__init__.py|Motion.step_grid",
+          "__core/__movement/cycle.py|run_cycle"
+        ],
+        "go": "cycle"
+      },
+      "goto": {
+        "x": 2,
+        "y": 0,
+        "title": "Текущая ячейка",
+        "sub": "move_to_grid",
+        "inp": "Прямой запрос, шаг или перенос.",
+        "op": "Отклонить заполненную сетку. Рассчитать X как столбец × шаг и Z как строка × шаг.",
+        "out": "Абсолютные X и Z передаются в move_to.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.move_to_grid",
+          "__core/__movement/__init__.py|Motion.grid_coords"
+        ],
+        "go": "motion"
+      },
+      "ok": {
+        "x": 2,
+        "y": 1,
+        "title": "Результат хода",
+        "sub": "Успех или откат при сбое",
+        "inp": "Результат move_to.",
+        "op": "При успехе вернуть управление вызывающему коду. При исключении step_grid восстанавливает сохраненную копию сетки.",
+        "out": "Подтвержденное положение или ошибка.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.step_grid",
+          "__core/__movement/__init__.py|Motion.move_to",
+          "__core/__movement/__init__.py|Motion._move"
+        ],
+        "go": ""
+      },
+      "undo": {
+        "x": 2,
+        "y": 2,
+        "title": "Откат курсора",
+        "sub": "Только для step_grid",
+        "inp": "Исключение совмещенного шага.",
+        "op": "Восстановить прежний словарь grid и повторно выбросить ошибку. Это не возвращает оси назад.",
+        "out": "В окне остается прежняя ячейка.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.step_grid",
+          "gui.py|main._operate"
+        ],
+        "go": ""
+      }
+    },
+    "edges": [
+      [
+        "ui",
+        "reset",
+        "Сброс",
+        ""
+      ],
+      [
+        "ui",
+        "next",
+        "Далее / шаг",
+        ""
+      ],
+      [
+        "next",
+        "room",
+        "",
+        ""
+      ],
+      [
+        "room",
+        "end",
+        "Нет",
+        ""
+      ],
+      [
+        "room",
+        "goto",
+        "Да · шаг",
+        "up"
+      ],
+      [
+        "ui",
+        "goto",
+        "К текущей",
+        "overgrid"
+      ],
+      [
+        "goto",
+        "ok",
+        "",
+        ""
+      ],
+      [
+        "ok",
+        "undo",
+        "Сбой шага",
+        ""
+      ]
+    ]
+  },
+  "stop": {
+    "title": "Остановка и закрытие",
+    "desc": "Esc, ALARM и закрытие потока дают разные результаты. Запрос остановки идет вне очереди операций. Возобновление работы требует проверки состояния и нового сеанса.",
+    "cols": [
+      "Событие",
+      "Состояние",
+      "После события"
+    ],
+    "nodes": {
+      "esc": {
+        "x": 0,
+        "y": 0,
+        "title": "Esc или Стоп",
+        "sub": "Кнопка или клавиша",
+        "inp": "Действие оператора.",
+        "op": "Обработчик устанавливает cancelled и вызывает motion.stop в отдельном потоке, не ожидая освобождения busy.",
+        "out": "Начинается остановка сеанса.",
+        "refs": [
+          "gui.py|main._on_keyboard",
+          "gui.py|main._on_stop"
+        ],
+        "go": ""
+      },
+      "stop": {
+        "x": 1,
+        "y": 0,
+        "title": "Блокировка команд",
+        "sub": "armed = False",
+        "inp": "Явная остановка или исключение обмена.",
+        "op": "Motion снимает допуск, PiBot устанавливает stopped. Ядро получает запрос торможения и в finally отмену ручного хода.",
+        "out": "Флаг stopped блокирует дальнейшие команды. Фактическое состояние требует проверки.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.stop",
+          "__core/__movement/transport.py|PiBot.stop"
+        ],
+        "go": ""
+      },
+      "alarm": {
+        "x": 0,
+        "y": 1,
+        "title": "Сигнал ALARM",
+        "sub": "Событие от GrblCore",
+        "inp": "Сообщение контроллера.",
+        "op": "Обработчик PiBot._alarm устанавливает stopped, не вызывая GUI и не закрывая порт.",
+        "out": "connected становится ложным даже при открытом сеансе.",
+        "refs": [
+          "__core/__movement/transport.py|PiBot._alarm",
+          "__core/__movement/__init__.py|Motion.connected"
+        ],
+        "go": ""
+      },
+      "blocked": {
+        "x": 1,
+        "y": 1,
+        "title": "Сеанс заблокирован",
+        "sub": "stopped установлен",
+        "inp": "Сигнал ошибки или остановки.",
+        "op": "Проверка _require отклоняет новые обращения. В цикле pause проверяет отмену и отсутствие связи.",
+        "out": "Текущая операция может завершиться исключением.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion._require",
+          "__core/__movement/cycle.py|run_cycle.pause",
+          "__core/__movement/transport.py|PiBot.position"
+        ],
+        "go": ""
+      },
+      "report": {
+        "x": 2,
+        "y": 1,
+        "title": "Проверка оператором",
+        "sub": "Сообщение окна",
+        "inp": "Статус операции и возможная ошибка.",
+        "op": "Оператор проверяет положение и вакуум. Запрос остановки не подтверждает остановку аппаратуры или отключение насоса.",
+        "out": "Для повторного подключения нужно закрыть сеанс.",
+        "refs": [
+          "gui.py|main._operate",
+          "gui.py|main._on_stop",
+          "gui.py|main._on_mach_disconnect"
+        ],
+        "go": ""
+      },
+      "disconnect": {
+        "x": 0,
+        "y": 2,
+        "title": "Отключение",
+        "sub": "Кнопка, конец видео, выход",
+        "inp": "Закрытие окна или потока, явный запрос.",
+        "op": "Установить cancelled, вызвать disconnect. Сначала выполняется stop, затем под блокировкой завершается работа с портом.",
+        "out": "После выхода рабочей операции освобождается сеанс.",
+        "refs": [
+          "gui.py|main._on_mach_disconnect",
+          "gui.py|main._do_stop",
+          "gui.py|main.on_disconnect",
+          "gui.py|main._stream_loop"
+        ],
+        "go": ""
+      },
+      "close": {
+        "x": 1,
+        "y": 2,
+        "title": "Закрытие PiBot",
+        "sub": "Освобождение ресурсов",
+        "inp": "Сеанс после запроса stop.",
+        "op": "Отключение вызывает stop. В finally программа получает блокировку, убирает ссылку на сеанс, закрывает ядро и очищает позицию.",
+        "out": "При штатном закрытии сеанс отсутствует и координаты очищены.",
+        "refs": [
+          "__core/__movement/__init__.py|Motion.disconnect",
+          "__core/__movement/transport.py|PiBot.close"
+        ],
+        "go": ""
+      },
+      "again": {
+        "x": 2,
+        "y": 2,
+        "title": "Новое подключение",
+        "sub": "По действию оператора",
+        "inp": "Закрытый сеанс и проверенное состояние.",
+        "op": "Пользователь заново запускает подключение. Автоматического продолжения оборванного цикла нет.",
+        "out": "Новый сеанс с повторной проверкой позиции.",
+        "refs": [
+          "gui.py|main._on_mach_connect",
+          "__core/__movement/__init__.py|Motion.connect"
+        ],
+        "go": "session"
+      }
+    },
+    "edges": [
+      [
+        "esc",
+        "stop",
+        "",
+        ""
+      ],
+      [
+        "stop",
+        "blocked",
+        "",
+        ""
+      ],
+      [
+        "alarm",
+        "blocked",
+        "",
+        ""
+      ],
+      [
+        "blocked",
+        "report",
+        "",
+        ""
+      ],
+      [
+        "disconnect",
+        "close",
+        "",
+        ""
+      ],
+      [
+        "close",
+        "again",
+        "",
+        ""
+      ],
+      [
+        "report",
+        "close",
+        "Закрыть",
+        "elbow"
+      ]
+    ]
+  },
+  "calibration": {
+    "title": "Калибровка и проекция",
+    "desc": "Масштаб и перспективная матрица задают два способа перевода пикселей. Изменение калибровки сбрасывает допуски зрения и автоцикла. Сетка камеры и сетка выкладки выполняют разные задачи.",
+    "cols": [
+      "Линейная модель",
+      "Перспектива",
+      "Применение"
+    ],
+    "nodes": {
+      "size": {
+        "x": 0,
+        "y": 0,
+        "title": "Размер кристалла",
+        "sub": "Эталон и размеры треков",
+        "inp": "Работающий поток, минимум два объекта и отключенный PiBot.",
+        "op": "Взять большую сторону каждого объекта. Усреднить среднее и медиану. Разделить эталон в мм на полученный размер в пикселях.",
+        "out": "Новый масштаб в мм на пиксель.",
+        "refs": [
+          "gui.py|main.on_calibrate"
+        ],
+        "go": ""
+      },
+      "save": {
+        "x": 0,
+        "y": 1,
+        "title": "Сохранение масштаба",
+        "sub": "scale_x и scale_y",
+        "inp": "Подтвержденный масштаб.",
+        "op": "Записать обе оси в particle_grid, сбросить допуски и перезапустить активный поток. Активная перспектива имеет приоритет.",
+        "out": "Параметры для линейного режима.",
+        "refs": [
+          "gui.py|main.on_calibrate._apply_calib",
+          "gui.py|main._do_stop",
+          "gui.py|main._do_start"
+        ],
+        "go": ""
+      },
+      "points": {
+        "x": 1,
+        "y": 0,
+        "title": "Опорные точки",
+        "sub": "Вручную или по шаблону",
+        "inp": "Кадр и размеры мишени.",
+        "op": "При автоматическом поиске рабочий поток перебирает варианты изображения и шаблоны. Можно задать пары точек вручную.",
+        "out": "Соответствия пикселей и координат мишени в мм.",
+        "refs": [
+          "gui.py|main.on_perspective_calibrate",
+          "gui.py|main.on_perspective_calibrate._open_auto_detect._do_detect",
+          "__core/__camera/__neural/calibration.py|auto_detect_pattern",
+          "__core/__camera/__neural/calibration.py|detect_chessboard",
+          "__core/__camera/__neural/calibration.py|detect_circles_grid",
+          "__core/__camera/__neural/calibration.py|detect_aruco_markers"
+        ],
+        "go": ""
+      },
+      "matrix": {
+        "x": 1,
+        "y": 1,
+        "title": "Расчет матрицы",
+        "sub": "Гомография и обратная матрица",
+        "inp": "Не менее четырех пар точек.",
+        "op": "Рассчитать преобразование, проверить результат и ошибку проекции. При ошибке сохранение прерывается.",
+        "out": "CalibrationResult для сохранения.",
+        "refs": [
+          "__core/__camera/__neural/calibration.py|PerspectiveCalibrator.compute",
+          "__core/__camera/__neural/calibration.py|PerspectiveCalibrator._rms_error",
+          "__core/__camera/__neural/calibration.py|PerspectiveCalibrator.apply_inverse",
+          "gui.py|main.on_perspective_calibrate._save_apply"
+        ],
+        "go": ""
+      },
+      "reload": {
+        "x": 2,
+        "y": 1,
+        "title": "Загрузка профиля",
+        "sub": "config.json → модуль сетки",
+        "inp": "Сохранение при отключенном сеансе или отключение перспективы.",
+        "op": "Перечитать профиль сетки. Если при сохранении обновить активный модуль не удалось, перезапустить поток.",
+        "out": "Режим проекции и актуальные параметры.",
+        "refs": [
+          "__core/__camera/__neural/calibration.py|save_calibration",
+          "__core/__camera/__neural/calibration.py|disable_calibration",
+          "gui.py|main.on_perspective_calibrate._save_apply",
+          "gui.py|main.on_perspective_calibrate._disable",
+          "gui.py|_StreamEngine.reload_calibration",
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod.reload_calibration"
+        ],
+        "go": ""
+      },
+      "which": {
+        "x": 2,
+        "y": 2,
+        "title": "Есть матрица?",
+        "sub": "",
+        "inp": "Конфигурация и загруженная калибровка.",
+        "op": "Проверить включение перспективы и доступность матрицы.",
+        "out": "Выбран один из способов пересчета.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod._load_cfg",
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod._px_to_world"
+        ],
+        "go": ""
+      },
+      "persp": {
+        "x": 2,
+        "y": 3,
+        "title": "Проекция точек",
+        "sub": "H(цель) − H(центр)",
+        "inp": "Матрица, центр кадра и центр объекта.",
+        "op": "Спроецировать обе точки и вычислить их разность. Размеры определяются проекциями границ.",
+        "out": "Смещение относительно центра камеры.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod._to_world",
+          "__core/__camera/__neural/calibration.py|PerspectiveCalibrator.apply"
+        ],
+        "go": ""
+      },
+      "linear": {
+        "x": 1,
+        "y": 2,
+        "title": "Линейный расчет",
+        "sub": "Масштаб и начало осей",
+        "inp": "Разность пиксельных координат и масштабы.",
+        "op": "Умножить смещение на масштаб оси, добавить поправку начала и учесть инверсию второй оси.",
+        "out": "Координаты кристалла в единицах профиля.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod._px_to_world"
+        ],
+        "go": ""
+      },
+      "out": {
+        "x": 1,
+        "y": 3,
+        "title": "Координаты по tid",
+        "sub": "particle_world",
+        "inp": "Положение, размеры, угол и сторона.",
+        "op": "Модуль сохраняет результат с номером трека и единицей измерения. Вторая координата изображения соответствует Z стола.",
+        "out": "Выбор цели связывает трек и координаты по tid.",
+        "refs": [
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod._to_world",
+          "__core/__camera/__neural/mods/__particle_centers_grid.py|Mod.apply",
+          "__core/__camera/__neural/mods/__particle_centers_nearest.py|Mod.apply"
+        ],
+        "go": "vision"
+      }
+    },
+    "edges": [
+      [
+        "size",
+        "save",
+        "",
+        ""
+      ],
+      [
+        "points",
+        "matrix",
+        "",
+        ""
+      ],
+      [
+        "matrix",
+        "reload",
+        "",
+        ""
+      ],
+      [
+        "reload",
+        "which",
+        "",
+        ""
+      ],
+      [
+        "which",
+        "persp",
+        "Да",
+        ""
+      ],
+      [
+        "which",
+        "linear",
+        "Нет",
+        ""
+      ],
+      [
+        "linear",
+        "out",
+        "",
+        ""
+      ],
+      [
+        "persp",
+        "out",
+        "",
+        ""
+      ],
+      [
+        "save",
+        "linear",
+        "Масштаб",
+        "elbow"
+      ]
+    ]
+  },
+  "cli": {
+    "title": "Консоль и датасет",
+    "desc": "Три самостоятельных запуска. Просмотр показывает видео, утилита профилирования анализирует работу модулей, проверка записей сравнивает центры с ручной разметкой. Эти программы не запускают Motion.",
+    "cols": [
+      "main.py / view_camera.py",
+      "main.py metrics",
+      "tools.evaluate_cv"
+    ],
+    "nodes": {
+      "args": {
+        "x": 0,
+        "y": 0,
+        "title": "Выбор команды",
+        "sub": "Аргументы и config.json",
+        "inp": "Команда консоли и настройки.",
+        "op": "main.py отдельно обрабатывает config, init, list-cameras, mods и source. Команда view, как и view_camera.py, создает просмотрщик.",
+        "out": "Настройки, консольный вывод или запуск просмотра.",
+        "refs": [
+          "main.py|main",
+          "main.py|build_parser",
+          "main.py|_interactive_setup",
+          "main.py|_interactive_mods_setup",
+          "__core/__camera/config_service.py|ConfigService.load",
+          "__core/__camera/config_service.py|ConfigService.save",
+          "view_camera.py|main"
+        ],
+        "go": ""
+      },
+      "view": {
+        "x": 0,
+        "y": 1,
+        "title": "Просмотр OpenCV",
+        "sub": "CameraViewer.run",
+        "inp": "Камера или файл.",
+        "op": "Прочитать кадр, сформировать контекст с признаком повтора, запустить менеджер и отобразить результат.",
+        "out": "Окно OpenCV и ввод клавиши.",
+        "refs": [
+          "__core/__camera/viewer.py|CameraViewer.run",
+          "__core/__camera/__neural/manager.py|NeuralManager.apply"
+        ],
+        "go": "vision"
+      },
+      "quit": {
+        "x": 0,
+        "y": 2,
+        "title": "Esc или конец?",
+        "sub": "",
+        "inp": "Состояние чтения и клавиша.",
+        "op": "Пустой кадр завершает чтение. После отображения Escape прерывает цикл.",
+        "out": "Повтор либо освобождение ресурсов.",
+        "refs": [
+          "__core/__camera/viewer.py|CameraViewer.run"
+        ],
+        "go": ""
+      },
+      "exit": {
+        "x": 0,
+        "y": 3,
+        "title": "Закрытие окна",
+        "sub": "finally",
+        "inp": "Завершение или исключение.",
+        "op": "Выключить менеджер, освободить источник и закрыть окна OpenCV.",
+        "out": "Возврат вызывающему коду.",
+        "refs": [
+          "__core/__camera/viewer.py|CameraViewer.run",
+          "__core/__camera/__neural/manager.py|NeuralManager.shutdown"
+        ],
+        "go": ""
+      },
+      "profile": {
+        "x": 1,
+        "y": 0,
+        "title": "Профилирование",
+        "sub": "Источник и число кадров",
+        "inp": "Аргументы metrics и список модулей.",
+        "op": "При необходимости включить профилировщик. Создать менеджер и изолировать детектор.",
+        "out": "Настроенный проход по источнику.",
+        "refs": [
+          "main.py|_run_metrics",
+          "__core/__camera/__neural/optim.py|get_profiler",
+          "__core/__camera/__neural/manager.py|NeuralManager.set_mod_isolation"
+        ],
+        "go": ""
+      },
+      "read": {
+        "x": 1,
+        "y": 1,
+        "title": "Обработка кадра",
+        "sub": "Контекст → apply",
+        "inp": "Очередное чтение.",
+        "op": "Для доступного кадра собрать FrameContext и пройти менеджер. В отличие от окна здесь не публикуется last_shared.",
+        "out": "Статистика модулей и число обработанных кадров.",
+        "refs": [
+          "main.py|_run_metrics",
+          "__core/__camera/__neural/manager.py|NeuralManager.apply",
+          "__core/__camera/__neural/metrics.py|PipelineMetrics.record_frame"
+        ],
+        "go": "manager"
+      },
+      "more": {
+        "x": 1,
+        "y": 2,
+        "title": "Читать дальше?",
+        "sub": "",
+        "inp": "Запрошенное количество и доступность источника.",
+        "op": "Выполнять for до заданного числа кадров, при ошибке чтения выйти раньше.",
+        "out": "Повтор или завершение сбора.",
+        "refs": [
+          "main.py|_run_metrics"
+        ],
+        "go": ""
+      },
+      "stats": {
+        "x": 1,
+        "y": 3,
+        "title": "Вывод в консоль",
+        "sub": "Сводка и профиль",
+        "inp": "Накопленные счетчики.",
+        "op": "В finally получить снимок и освободить ресурсы. Вывести сведения по этапам, при включении также профиль.",
+        "out": "Текстовый отчет в терминале.",
+        "refs": [
+          "main.py|_run_metrics",
+          "__core/__camera/__neural/metrics.py|PipelineMetrics.snapshot",
+          "__core/__camera/__neural/optim.py|_Profiler.report"
+        ],
+        "go": ""
+      },
+      "files": {
+        "x": 2,
+        "y": 0,
+        "title": "Файл и метки",
+        "sub": "MP4 + dec24.json",
+        "inp": "Папка оригинальных записей и разметка.",
+        "op": "Для каждой записи сверить SHA-256, загрузить профиль и индекс размеченных кадров. При несовпадении обработка прерывается.",
+        "out": "Новый менеджер и последовательное чтение файла.",
+        "refs": [
+          "tools/evaluate_cv.py|main",
+          "tools/evaluate_cv.py|evaluate"
+        ],
+        "go": ""
+      },
+      "eval": {
+        "x": 2,
+        "y": 1,
+        "title": "Проход по записи",
+        "sub": "Трекинг на каждом кадре",
+        "inp": "Очередной кадр оригинального MP4.",
+        "op": "Выполнить все включенные этапы при снятом ПИН. На неразмеченном кадре сразу продолжить чтение. На размеченном убрать прогнозы и привести центры к сетке 640 × 360.",
+        "out": "Только размеченные кадры поступают на сравнение.",
+        "refs": [
+          "tools/evaluate_cv.py|evaluate",
+          "__core/__camera/__neural/mods/__particle_centers.py|Mod.apply"
+        ],
+        "go": "vision"
+      },
+      "compare": {
+        "x": 2,
+        "y": 2,
+        "title": "Сравнение с метками",
+        "sub": "Один центр на одну метку",
+        "inp": "Группа кадра, разметка и видимые центры.",
+        "op": "Отсортировать пары по расстоянию и исключить повторное использование. Данные настройки и контроля накапливаются отдельно.",
+        "out": "Обновленные счетчики и номера расхождений.",
+        "refs": [
+          "tools/evaluate_cv.py|compare",
+          "tools/evaluate_cv.py|evaluate"
+        ],
+        "go": ""
+      },
+      "json": {
+        "x": 2,
+        "y": 3,
+        "title": "Проверка и JSON",
+        "sub": "По завершении файлов",
+        "inp": "Длина видео, состояние менеджера и результаты.",
+        "op": "Проверить остаток видео, пропуски конвейера и ошибки. В finally освободить видео и менеджер. После обработки всех записей вывести JSON.",
+        "out": "Отчет о совпадении центров. Другие свойства проверяются отдельно.",
+        "refs": [
+          "tools/evaluate_cv.py|evaluate",
+          "tools/evaluate_cv.py|main"
+        ],
+        "go": ""
+      }
+    },
+    "edges": [
+      [
+        "args",
+        "view",
+        "view",
+        ""
+      ],
+      [
+        "view",
+        "quit",
+        "",
+        ""
+      ],
+      [
+        "quit",
+        "view",
+        "Нет",
+        "L"
+      ],
+      [
+        "quit",
+        "exit",
+        "Да",
+        ""
+      ],
+      [
+        "profile",
+        "read",
+        "",
+        ""
+      ],
+      [
+        "read",
+        "more",
+        "",
+        ""
+      ],
+      [
+        "more",
+        "read",
+        "Да",
+        "l"
+      ],
+      [
+        "more",
+        "stats",
+        "Нет",
+        ""
+      ],
+      [
+        "files",
+        "eval",
+        "",
+        ""
+      ],
+      [
+        "eval",
+        "compare",
+        "С меткой",
+        ""
+      ],
+      [
+        "compare",
+        "eval",
+        "Далее",
+        "R"
+      ],
+      [
+        "eval",
+        "json",
+        "Конец",
+        "finish"
+      ],
+      [
+        "eval",
+        "eval",
+        "Без метки",
+        "self"
+      ]
+    ]
+  }
+}
