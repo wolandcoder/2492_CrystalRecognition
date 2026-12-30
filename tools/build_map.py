@@ -14,17 +14,26 @@ ROOT = Path(__file__).resolve().parents[1]
 FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
-def owner(path):
-    """Определяет ответственного за локальный модуль по его пути.
+def owner(path, function=None):
+    """Определяет ответственного за модуль или функцию общего файла.
 
     Args:
         path: Путь относительно корня проекта.
+        function: Полное имя функции внутри файла.
+
+    Returns:
+        Индекс участника в плане или None для общего кода.
     """
+    if path == "__core/__movement/cycle.py" and function:
+        if function == "fresh_target":
+            return 2
+        if function.split(".")[0] == "run_cycle":
+            return 3
     if path.startswith("tests/") or path.endswith("/calibration.py"):
         return 3
     if "__camera" in path or path in ("view_camera.py", "tools/evaluate_cv.py"):
         return 2
-    return 0
+    return None
 
 
 def module(path):
@@ -56,12 +65,14 @@ def module(path):
         doc = ast.get_docstring(node)
         if not doc:
             raise ValueError(f"{rel}:{node.lineno} — нет docstring")
-        signature = f"{'.'.join(names)}({ast.unparse(node.args)})"
+        name = ".".join(names)
+        signature = f"{name}({ast.unparse(node.args)})"
         if node.returns:
             signature += " → " + ast.unparse(node.returns)
         rows.append(
             dict(
-                name=".".join(names), sig=signature, doc=doc, start=node.lineno, end=node.end_lineno
+                name=name, owner=owner(rel, name), sig=signature, doc=doc,
+                start=node.lineno, end=node.end_lineno
             )
         )
     return dict(

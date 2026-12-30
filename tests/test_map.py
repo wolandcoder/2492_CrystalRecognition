@@ -163,3 +163,16 @@ def test_overview():
         if name == "fault":
             assert "take" not in path and "drop" not in path
     assert visited == set(nodes)
+
+
+def test_cycle_responsibilities():
+    """Сверяет ответственных за допуск цели и перенос в таблице и справочнике."""
+    structure = json.loads((ROOT / "tools/structure.json").read_text("utf-8"))
+    cycle = module(ROOT / "__core/__movement/cycle.py")
+    owners = {r["name"]: r["owner"] for r in cycle["rows"]}
+    assert owners["fresh_target"] == 2
+    assert owners["run_cycle"] == owners["run_cycle.pause"] == 3
+    assert {node[3]: node[4] for node in structure["nodes"] if node[3].startswith("cycle.py|")} == {
+        "cycle.py|fresh_target": owners["fresh_target"],
+        "cycle.py|run_cycle": owners["run_cycle"],
+    }

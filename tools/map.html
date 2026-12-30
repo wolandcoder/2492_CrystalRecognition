@@ -277,14 +277,14 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 <div class="pathway" id="gitpath"></div>
 <div class="head"><h2>От задачи до выпуска</h2></div>
 <div id="stages"></div>
-<p class="headnote">Основной репозиторий хранит приложение, адаптер PiBot и ссылку на конкретную версию внешнего ядра. При обновлении ядра Евгений передает Михаилу номер коммита, а в ветке приложения проверяют совместимость. Ветка gh-pages служит только для сайта. <a class="mainpdf" href="https://github.com/wolandcoder/2492_CrystalRecognition">Открыть основной репозиторий ↗</a></p>
+<p class="headnote">Основной репозиторий хранит приложение, адаптер PiBot и ссылку на конкретную версию внешнего ядра. Интеграция с Pibot завершена. При обновлении ядра Евгений передает Максиму номер коммита для проверки совместимости. Ветка gh-pages служит только для сайта. <a class="mainpdf" href="https://github.com/wolandcoder/2492_CrystalRecognition">Открыть основной репозиторий ↗</a></p>
 </section>
 <section id="code" hidden>
 <h1>Модули и функции</h1><p class="sub">Найдите файл, класс или функцию. Откройте функцию, чтобы увидеть ее входы, ветви, циклы, выходы и ссылки на исходный код. Связи найдены по тексту программы. Динамические вызовы могут отсутствовать.</p>
 <div class="tools"><label><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="query" placeholder="Поиск по имени, пути или описанию" aria-label="Поиск функций"></label><select id="owner" aria-label="Ответственный"><option value="">Все участники</option></select><button id="clear">Сбросить</button></div>
 <div id="count" class="muted" aria-live="polite"></div><div id="list"></div></section>
 <section id="team" hidden><div class="title"><div><h1>Распределение работ</h1><p class="sub">Задачи по модулям, порядок работы и передача результатов.</p></div><a class="action download" href="team.pdf" download="CrystalRecognition-Team.pdf"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 1v12m-5-5 5 5 5-5M2 13v5h16v-5"/></svg>План в PDF</a></div>
-<div id="teamLinks" aria-label="Перейти к задачам участника"></div><div class="people" id="people"></div><div class="head"><h2>Передача сборки на стенд</h2></div><ol class="gates" id="gates"></ol>
+<div id="teamLinks" aria-label="Перейти к задачам участника"></div><div class="people" id="people"></div><div class="head" id="team-gates"><h2>Передача сборки на стенд</h2></div><ol class="gates" id="gates"></ol>
 </section></main><dialog id="reader" aria-labelledby="unitname"></dialog>
 <footer class="end"><a href="https://github.com/wolandcoder/2492_CrystalRecognition">2492_CrystalRecognition ↗</a><a id="version"></a><a href="team.pdf">Схема и команда · PDF ↓</a></footer>
 <script>
@@ -296,11 +296,11 @@ const base='https://github.com/evgennat/grbl_core_light/tree/'+data.sha;
 $('version').textContent='Ядро Pibot / '+data.sha.slice(0,7)+' ↗';$('version').href=base;
 const {nodes,branches,dataset}=data.structure;
 const num=i=>String(i+1).padStart(2,'0');
-const people=['Михаил','Евгений','Егор','Максим'];
+const people=data.team.map(p=>p.name.split(' ')[1]);
 const codeURL=ref=>ref==='external'?base+'/grbl_core':ref==='manual'?'#team':'#code|'+ref;
 const nodeLink=n=>'<a class="link" href="'+esc(codeURL(n[3]))+'">'+(n[3]==='external'?'Код ядра':n[3]==='manual'?'Ответственные':esc(n[3].split('|')[1]))+' ↗</a>';
 const headers=['Модуль','Вход','Обработка','Выход и получатель'];
-$('contracts').innerHTML='<div class="gridtable">'+headers.map(h=>'<div class="cell label">'+h+'</div>').join('')+nodes.map((n,i)=>'<div class="cell"><strong>'+num(i)+' / '+esc(n[0])+'</strong>'+people[n[4]]+nodeLink(n)+'</div>'+n.slice(5).map((s,k)=>'<div class="cell"><small>'+headers[k+1]+'</small>'+esc(s)+'</div>').join('')).join('')+'</div>';
+$('contracts').innerHTML='<div class="gridtable">'+headers.map(h=>'<div class="cell label">'+h+'</div>').join('')+nodes.map((n,i)=>'<div class="cell"><strong>'+num(i)+' / '+esc(n[0])+'</strong>'+(people[n[4]]||'Общий код')+nodeLink(n)+'</div>'+n.slice(5).map((s,k)=>'<div class="cell"><small>'+headers[k+1]+'</small>'+esc(s)+'</div>').join('')).join('')+'</div>';
 /*logic.js*/
 /*atlas.js*/
 /*overview.js*/
@@ -335,23 +335,25 @@ const stages=[
  ['1. Задача и ветка','Разработчик создает ветку от актуальной main. В ней меняет свой модуль, добавляет автоматические тесты и описывает, как вручную проверить результат.'],
  ['2. Ревью кода','Автор открывает pull request в main. Второй участник смотрит код, обработку отказов и совместимость со смежными модулями. Автор исправляет замечания в той же ветке.'],
  ['3. Проверка с main','После одобрения собирают временную копию актуальной main с изменениями задачи. На этой копии запускают автоматические тесты. Вручную проверяют интерфейс, симулятор и сценарии, которые затронула правка. Основная ветка пока не меняется.'],
- ['4. Слияние','Михаил проверяет одобрение и результаты именно для проверенной версии. Если main или код задачи изменились, проверку совместимости повторяют. После успешного прогона изменения входят в main.'],
- ['5. Версия для стенда','В контрольной точке команда фиксирует коммит приложения, версию ядра, профиль калибровки и набор данных. Стендовые работы проводят на этой сборке. Найденный дефект становится отдельной задачей.']
+ ['4. Слияние','Команда сверяет одобрение и результаты проверок с текущей версией ветки. Если main или код задачи изменились, проверку совместимости повторяют. После успешного прогона изменения входят в main.'],
+ ['5. Версия для стенда','В контрольной точке команда фиксирует коммит приложения, версию ядра, профиль калибровки и набор данных. Стендовые работы проводят на этой сборке. Михаил проводит финальную приемку и распределяет задачи по замечаниям.']
 ];
 $('stages').innerHTML=stages.map(([h,p])=>'<article class="stage"><h3>'+esc(h)+'</h3><p>'+esc(p)+'</p></article>').join('');
 const unit=(n,forms)=>forms[new Intl.PluralRules('ru').select(n)]||forms.many;
 const functionsCount=data.modules.reduce((n,m)=>n+m.rows.length,0);
 $('totals').innerHTML=[['code',data.modules.length,unit(data.modules.length,{one:'модуль',few:'модуля',many:'модулей'})],['code',functionsCount,unit(functionsCount,{one:'функция',few:'функции',many:'функций'})],['team',data.team.length,'участника']].map(([id,n,label])=>'<a href="#'+id+'"><b>'+n+'</b>'+label+'</a>').join('');
 const teamAreas=[
- ['control','gui.py · cycle.py · transport.py',[
-  ['Проверка цели','#code|cycle.py|fresh_target'],['Цикл переноса','#code|cycle.py|run_cycle']]],
+ ['control','',[
+  ['Порядок работы команды','#work'],['Порядок допуска к стенду','#team|gates']]],
  ['pibot','Pibot / core.py · link.py · fluidnc.py',[
   ['Модули ядра',base+'/grbl_core'],['Связь с приложением','#code|transport.py|PiBot.position']]],
- ['vision','__particle_centers.py · tools/dec24.json · evaluate_cv.py',[
+ ['vision','__particle_centers.py · evaluate_cv.py · cycle.py / fresh_target',[
+  ['Допуск к движению','#code|cycle.py|fresh_target'],
   ['Разделение кристаллов','#code|__particle_centers.py|Mod._split_touching'],
   ['Определение стороны','#code|__particle_centers.py|Mod._classify_side'],
   ['Сопровождение целей','#code|__particle_centers.py|Mod._update_tracks'],['Работа с датасетом','#dataset']]],
- ['calibration','calibration.py · test_system.py · test_vision.py',[
+ ['calibration','calibration.py · cycle.py / run_cycle · tests/',[
+  ['Перенос в ячейку','#code|cycle.py|run_cycle'],
   ['Расчет калибровки','#code|calibration.py|PerspectiveCalibrator.compute'],
   ['Тест прерванного переноса','#code|test_system.py|test_failure_does_not_consume_slot']]]
 ];
@@ -362,21 +364,25 @@ const steps=items=>items.map(s=>{
 $('teamLinks').innerHTML=data.team.map((p,i)=>'<a href="#team|'+teamAreas[i][0]+'">'+esc(p.name.split(' ').slice(0,2).reverse().join(' '))+' ↓</a>').join('');
 $('people').innerHTML=data.team.map((p,i)=>{
  const [key,files,links]=teamAreas[i];
- const refs=i===1?links:[...links,['Все модули участника','#code|person|'+i]];
+ const refs=i<2?links:[...links,['Модули и функции участника','#code|person|'+i]];
  const shortcuts=refs.map(([label,href])=>'<a class="link" href="'+esc(href)+'">'+esc(label)+' ↗</a>').join('');
- return '<article class="person" id="team-'+key+'"><div><div class="cap">'+esc(p.role)+'</div><h3>'+esc(p.name)+'</h3><p>'+esc(p.intro)+'</p><div class="moduleline">'+esc(files)+'</div><div class="worklinks">'+shortcuts+'</div></div><div><ol>'+steps(p.steps)+'</ol><footer><strong>Результат работы</strong><br>'+esc(p.done)+'</footer></div></article>'
+ return '<article class="person" id="team-'+key+'"><div><div class="cap">'+esc(p.role)+'</div><h3>'+esc(p.name)+'</h3><p>'+esc(p.intro)+'</p>'+(files?'<div class="moduleline">'+esc(files)+'</div>':'')+'<div class="worklinks">'+shortcuts+'</div></div><div><ol>'+steps(p.steps)+'</ol><footer><strong>Результат работы</strong><br>'+esc(p.done)+'</footer></div></article>'
 }).join('');
 $('gates').innerHTML=steps(data.gates);
-data.team.forEach((p,i)=>{if(i!==1)$('owner').add(new Option(p.name.split(' ')[0],i))});
+data.team.forEach((p,i)=>{if(data.modules.some(m=>m.rows.some(r=>r.owner===i)))$('owner').add(new Option(p.name.split(' ')[0],i))});
 function render(file,fn){
  const q=plain($('query').value.trim().toLowerCase()),o=$('owner').value;let n=0,c=0;
  $('list').innerHTML=data.modules.map((m,i)=>{
- if((o&&+o!==m.owner)||(file&&m.path!==file&&!m.path.endsWith('/'+file)))return '';
+ if(file&&m.path!==file&&!m.path.endsWith('/'+file))return '';
  const whole=plain([m.path,m.about,...m.classes].join(' ').toLowerCase()).includes(q);
- const rows=m.rows.map((r,j)=>{if((fn&&r.name!==fn)||(!whole&&!plain((r.sig+' '+r.doc).toLowerCase()).includes(q)))return '';
- n++;return '<details class="fn" data-i="'+i+'" data-j="'+j+'" '+(fn?'open':'')+'><summary><small>стр. '+r.start+'-'+r.end+'</small><code>'+esc(r.name)+'</code><span>'+esc(plain(r.doc.split('\n')[0]))+'</span></summary></details>'}).join('');
- if(!rows&&(!whole||fn))return '';c++;
- return '<details class="mod" '+(q||file||o?'open':'')+'><summary><small>'+esc(data.team[m.owner].name.split(' ')[0])+' · '+m.rows.length+'</small><code>'+esc(m.path)+'</code></summary><div class="meta">'+esc(plain(m.about))+(m.classes.length?'<br>Классы · '+esc(m.classes.join(', ')):'')+moduleLinks(m)+'</div>'+rows+'</details>'}).join('');
+ let count=0;
+ const rows=m.rows.map((r,j)=>{if((o&&+o!==r.owner)||(fn&&r.name!==fn)||(!whole&&!plain((r.sig+' '+r.doc).toLowerCase()).includes(q)))return '';
+ n++;count++;
+ const person=r.owner!==m.owner?people[r.owner]+' · ':'';
+ return '<details class="fn" data-i="'+i+'" data-j="'+j+'" '+(fn?'open':'')+'><summary><small>'+esc(person)+'стр. '+r.start+'-'+r.end+'</small><code>'+esc(r.name)+'</code><span>'+esc(plain(r.doc.split('\n')[0]))+'</span></summary></details>'}).join('');
+ if(!rows&&(!whole||fn||o))return '';c++;
+ const responsible=o?people[+o]:people[m.owner]||'Общий код';
+ return '<details class="mod" '+(q||file||o?'open':'')+'><summary><small>'+esc(responsible)+' · '+count+'</small><code>'+esc(m.path)+'</code></summary><div class="meta">'+esc(plain(m.about))+(m.classes.length?'<br>Классы · '+esc(m.classes.join(', ')):'')+moduleLinks(m)+'</div>'+rows+'</details>'}).join('');
  $('count').textContent=c?'Модули '+c+' / Функции '+n:'Совпадений нет. Измените запрос или сбросьте фильтр.';
  document.querySelectorAll('.fn').forEach(el=>{
  function fill(){
