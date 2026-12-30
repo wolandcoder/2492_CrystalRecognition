@@ -1,22 +1,20 @@
 #shortIntro{color:#444;font-size:15px;max-width:60%;text-wrap:balance}
 #quickScroll{overflow:auto;border-block:1px solid #bbb;scrollbar-width:thin}
-#overviewGraph{display:block;width:100%;margin:auto;min-width:1080px;max-width:max(1120px,calc((100dvh - 240px)*2.02));font-family:Arial,sans-serif;user-select:none;fill:#111}
+#overviewGraph{display:block;width:100%;margin:auto;min-width:1140px;font-family:Arial,sans-serif;user-select:none;fill:#111}
 #quickScroll.fitBrief #overviewGraph{min-width:0}
-#overviewGraph .column{font-size:21px;font-weight:bold;text-anchor:middle}
+#overviewGraph .column{font-size:23px;font-weight:bold;text-anchor:middle}
 .track polyline{fill:none;stroke:#111;stroke-width:2}
 .track.data polyline{stroke-dasharray:7 5}
-.track text{font-size:17px;paint-order:stroke;stroke:white;stroke-width:10px;stroke-linejoin:round;fill:#111}
+.track text{font-size:19px;paint-order:stroke;stroke:white;stroke-width:10px;stroke-linejoin:round;fill:#111}
 .track.loop text{font-weight:bold}
 .step{cursor:pointer;outline:none}
 .step path{stroke:#111;stroke-width:2;fill:white}
-.step text{text-anchor:middle;font-weight:600;font-size:21px;pointer-events:none}
-.step .subtitle{font-size:17px;font-weight:400}
-.step.figure-end path,.step.lit path{fill:#111}
-.step.figure-end text,.step.lit text{fill:white}
+.step text{text-anchor:middle;font-weight:600;font-size:23px;pointer-events:none}
+.step .subtitle{font-size:19px;font-weight:400}
+.step.figure-end path{fill:#111}
+.step.figure-end text{fill:white}
 .step.lit path,.step:focus-visible path{stroke-width:5}
-.step.near path,.track.lit polyline{stroke-width:3}
-.selected .track:not(.lit){opacity:.28}
-.selected .step:not(.lit,.near){opacity:.48}
+.track.lit polyline{stroke-width:4}
 #walkTools{gap:14px}
 #walkTools a{font-size:14px}
 #walkTools #walkStart{background:#111;color:white;border-color:#111;padding-inline:16px}
@@ -25,8 +23,13 @@
 #walk .tabs{margin-left:auto;white-space:nowrap;gap:8px}
 #stepCount{font-variant-numeric:tabular-nums;min-width:54px;text-align:center}
 #walk select{border:1px solid #999;border-radius:4px;padding:8px;font-size:15px;background:#fff;color:#111}
-#quick:has(#walk:not([hidden])) #overviewGraph{max-width:max(1080px,calc((100dvh - 320px)*2.02))}
-@media(max-width:1140px){
+#quick:has(#walk:not([hidden])) #quickScroll{max-height:62dvh}
+#stepText{height:6em;overflow:auto;align-content:center}
+@media(min-width:821px){#stepText{height:5em}}
+#walk .tabs button{font-size:18px;line-height:1.2}
+@media(min-width:821px){#walk{min-height:100px;font-size:16px}}
+
+@media(max-width:1180px){
  #walkTools #fitBrief{display:inline}
  #shortIntro{max-width:50%}
 }
@@ -46,14 +49,15 @@
 #briefStages{display:none}
 #overviewGraph [data-key=home] text:first-of-type{font-size:20px}
 #overviewGraph .figure-decision text{font-size:20px}
-#overviewGraph .figure-store .subtitle{font-size:16px}
+#overviewGraph :is(.figure-store,.figure-module) .subtitle{font-size:18px}
+#overviewGraph [data-key=take] .subtitle{font-size:17px}
 #quick .underMap{flex-wrap:wrap;gap:6px}
 @media(max-height:820px) and (min-width:1140px){
  body:has(#quick:not([hidden])) .bar header{height:58px}
  body:has(#quick:not([hidden])) main{padding-top:12px}
  #wide:has(#quick:not([hidden])) .boardbar{margin:10px 0}
 }
-@media(max-width:1140px){
+@media(max-width:1180px){
  #quick:not(:has(.fitBrief)):has(#walk[hidden]) #briefStages{display:flex;justify-content:space-between}
  #briefStages button{flex:1;padding:8px 0;border-bottom:2px solid transparent;color:#555;font-size:14px}
  #briefStages button[aria-pressed=true]{border-bottom-color:#111;font-weight:600;color:#111}

@@ -42,8 +42,7 @@ function showBrief(key){
 }
 const cases=data.overview.cases;
 function highlight(key,previous,next){
- for(const el of sheet.querySelectorAll('.lit,.near'))el.classList.remove('lit','near');
- sheet.classList.toggle('selected',!!key);
+ for(const el of sheet.querySelectorAll('.lit'))el.classList.remove('lit');
  if(!key)return;
  const step=id=>sheet.querySelector('[data-key="'+id+'"]');
  step(key).classList.add('lit');
@@ -53,7 +52,6 @@ function highlight(key,previous,next){
    if(b===key&&a!==previous&&!(key==='check'&&a==='home')&&!(key==='offset'&&a==='check'))continue
   }
   sheet.querySelector('[data-pair="'+a+'-'+b+'"]').classList.add('lit');
-  step(a===key?b:a).classList.add('near')
  }
 }
 let index=0;
@@ -83,16 +81,17 @@ function walkStep(i){
 }
 function centerStep(n){
  const scale=sheet.clientWidth/1540;
- viewport.scrollTo(n.x*scale-viewport.clientWidth/2,n.y*scale-viewport.clientHeight/2)
+ const r=sheet.querySelector('.step.lit').getBoundingClientRect(),v=viewport.getBoundingClientRect();
+ if(r.left<v.left-1||r.right>v.right+1)viewport.scrollLeft=n.x*scale-viewport.clientWidth/2;
+ if(r.top<v.top-1)viewport.scrollTop+=r.top-v.top-16;
+ else if(r.bottom>v.bottom+1)viewport.scrollTop+=r.bottom-v.bottom+16
 }
 function endWalk(){
  $('walk').hidden=true;$('walkStart').hidden=false;highlight();
- viewport.scrollTo(0,0)
 }
 $('walkStart').onclick=()=>{
  $('walk').hidden=false;$('walkStart').hidden=true;
- if(viewport.classList.contains('fitBrief'))$('fitBrief').click();
- walkStep(0);$('next').focus({preventScroll:true});if($('wide').getBoundingClientRect().bottom>innerHeight)$('wide').scrollIntoView({block:'start'})
+ walkStep(0);$('next').focus({preventScroll:true});
 };
 $('walkClose').onclick=()=>{endWalk();$('walkStart').focus({preventScroll:true})};
 $('next').onclick=()=>walkStep(index+1);
@@ -119,13 +118,6 @@ new ResizeObserver(()=>{
  if(!$('walk').hidden)centerStep(brief[cases[$('caseChoice').value].split(' ')[index]]);
  markColumn()
 }).observe(sheet);
-sheet.onpointerover=sheet.onfocusin=e=>{
- const a=e.target.closest('.step');
- if(a&&$('walk').hidden&&e.pointerType!=='touch')highlight(a.dataset.key)
-};
-sheet.onpointerout=sheet.onfocusout=e=>{
- if($('walk').hidden&&!e.relatedTarget?.closest?.('.step'))highlight()
-};
 $('quick').onkeydown=e=>{
  if($('walk').hidden||e.target.matches('select'))return;
  if(e.key==='ArrowRight')walkStep(index+1);

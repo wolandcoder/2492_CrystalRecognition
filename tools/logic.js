@@ -24,7 +24,7 @@ function detail(k){
 $('reader').onclose=()=>{
  if($('reader').open)return;
  mark();
- if(/^#flow[|][^|]+[|]/.test(location.hash.replaceAll(/%7c/ig,'|')))history.replaceState(null,'',$('quick').hidden?'#flow|modules':'#flow')
+ if(/^#flow[|][^|]+[|]/.test(location.hash.replaceAll(/%7c/ig,'|')))history.replaceState(null,'',$('quick').hidden?'#flow|modules':'#flow|overview')
 };
 $('reader').onclick=e=>{if(e.clientX<$('reader').getBoundingClientRect().left)$('reader').close()};
 const source=(m,start,end)=>'<pre class="source">'+m.source.slice(start-1,end).map((s,k)=>'<i>'+String(start+k).padStart(4)+'</i>  '+esc(s)).join('\n')+'</pre>';

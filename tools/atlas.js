@@ -46,7 +46,7 @@ function lineMarkup([src,dst,label,ports,via,position,kind],i){
  const [lx,ly,rot=0]=position||[vertical?x+14:(x+u)/2,vertical?(y+v)/2+6:y-11];
  const points=pts.map(p=>p.join(',')).join(' ');
  const align=vertical&&!position?'start':'middle';
- return '<g class="wire '+kind+'" data-edge="'+i+'"><polyline points="'+points+'" marker-end="url(#arrow)"/>'+
+ return '<g class="wire '+kind+(!vertical&&Math.abs(u-x)<120?' short':'')+'" data-edge="'+i+'"><polyline points="'+points+'" marker-end="url(#arrow)"/>'+
   (label?'<text text-anchor="'+align+'" transform="translate('+lx+' '+ly+') rotate('+rot+')">'+esc(label)+'</text>':'')+'</g>'
 }
 const paired={};
@@ -54,7 +54,7 @@ for(const [a,b,,,,,type] of routes)if(type==='jump'){paired[a]=b;paired[b]=a}
 function nodeMarkup([id,n]){
  const title=n.shape==='link'?'Продолжение линии '+n.title:n.title;
  const y=n.shape==='link'?9:n.code?(n.shape==='store'?1:-4):7;
- return '<a class="part shape-'+n.shape+'" data-id="'+id+'" transform="translate('+n.x+' '+n.y+')" href="'+homeHash(paired[id]||id)+'" aria-label="'+esc(title)+'"><title>'+esc(title+(n.code?' · '+n.code:''))+'</title>'+
+ return '<a class="part shape-'+n.shape+'" data-id="'+id+'" transform="translate('+n.x+' '+n.y+')" href="'+homeHash(paired[id]||id)+'" aria-label="'+esc(title)+'">'+
  '<path d="'+shapes[n.shape][2]+'"/>'+
  (n.shape==='fork'?'':'<text class="name" y="'+y+'">'+esc(n.title)+'</text>'+
  (n.code?'<text class="method" y="'+(y+26)+'">'+esc(n.code)+'</text>':''))+'</a>'
@@ -63,14 +63,13 @@ const svgHead='<defs><marker id="arrow" markerWidth="12" markerHeight="11" refX=
 diagram.setAttribute('viewBox','0 0 '+mapW+' '+mapH);
 diagram.innerHTML=svgHead+routes.map(lineMarkup).join('')+entries(parts).map(nodeMarkup).join('');
 function mark(id){
- for(const el of diagram.querySelectorAll('.active,.neighbor'))el.classList.remove('active','neighbor');
+ for(const el of diagram.querySelectorAll('.active'))el.classList.remove('active');
  if(!id)return;
  const node=k=>diagram.querySelector('[data-id="'+k+'"]');
  node(id).classList.add('active');
  routes.forEach(([a,b],i)=>{
   if(id!==a&&id!==b)return;
   diagram.querySelector('[data-edge="'+i+'"]')?.classList.add('active');
-  node(id===a?b:a).classList.add('neighbor')
  })
 }
 const titleFor=id=>parts[id].shape==='link'?'Продолжение '+parts[id].title:parts[id].title;
@@ -98,7 +97,7 @@ function showPart(id){
  $('dismiss').onclick=()=>r.close();
  r.showModal();r.scrollTop=0;$('dismiss').focus({preventScroll:true})
 }
-let zoom=1,scaleMode='width',jumpMark='';
+let zoom=1,scaleMode='start';
 const fullScale=()=>Math.min(board.clientWidth/mapW,board.clientHeight/mapH);
 function sizeSheet(factor){
  zoom=Math.min(2.4,Math.max(fullScale(),factor));
@@ -108,51 +107,61 @@ function sizeSheet(factor){
  $('width').setAttribute('aria-pressed',scaleMode==='width');
  $('fit').setAttribute('aria-pressed',scaleMode==='all')
 }
-function fit(mode='width'){
- jumpMark='';
- if(!board.clientWidth)return;
- scaleMode=mode;
+function scaleFor(mode){
  const width=board.clientWidth/mapW;
- sizeSheet(mode==='all'?fullScale():mode==='start'?Math.max(width,.62):width);
- board.scrollTo((diagram.clientWidth-board.clientWidth)/2,0);
+ if(mode==='all')return fullScale();
+ const minimum=board.clientWidth<700 ? Math.min(1,board.clientWidth/340) : .73;
+ return mode==='start'?Math.max(width,minimum):width
+}
+function fit(mode='width'){
+ if(!board.clientWidth)return;
+ const y=mode==='width'&&scaleMode!=='all'?board.scrollTop/zoom:0;
+ scaleMode=mode;
+ sizeSheet(scaleFor(mode));
+ board.scrollTo((board.clientWidth<700?parts.start.x:mapW/2)*zoom-board.clientWidth/2,y*zoom);
  mark()
 }
-function adjust(mult,x=board.clientWidth/2,y=board.clientHeight/2){
+function setZoom(value,x=board.clientWidth/2,y=board.clientHeight/2){
  const rect=diagram.getBoundingClientRect(),outer=board.getBoundingClientRect();
  const px=(outer.left+x-rect.left)/zoom,py=(outer.top+y-rect.top)/zoom;
- scaleMode='free';sizeSheet(zoom*mult);
+ scaleMode='free';sizeSheet(value);
  board.scrollTo(px*zoom-x,py*zoom-y)
 }
-function center(id,reading=false){
+function center(id){
  const n=parts[id];
- if(zoom<.61){scaleMode='free';sizeSheet(.82)}
- const width=reading&&board.clientWidth>850?board.clientWidth-410:board.clientWidth;
- board.scrollTo(n.x*zoom-width/2,n.y*zoom-board.clientHeight/2);
+ const el=diagram.querySelector('[data-id="'+id+'"]');
+ const r=el.getBoundingClientRect(),v=board.getBoundingClientRect();
+ if(r.left<v.left-1||r.right>v.right+1||r.top<v.top-1||r.bottom>v.bottom+1){
+  board.scrollTo(n.x*zoom-board.clientWidth/2,n.y*zoom-board.clientHeight/2)
+ }
  mark(id)
 }
 function showMap(g,k){
- jumpMark='';
+ if(!diagram.style.width&&g!=='all')fit('start');
  if(g==='map'&&Object.hasOwn(parts,k)){
   if(paired[k]){
-   jumpMark=k;center(k);
+   center(k);
    return
   }
-  center(k,true);showPart(k);return
+  center(k);showPart(k);return
  }
  if(Object.hasOwn(flows,g)){
   const found=Object.hasOwn(flows[g].nodes,k);
   const ref=g+'.'+(found?k:Object.keys(flows[g].nodes)[0]);
-  center(anchor[ref],found);
+  center(anchor[ref]);
   if(found){current=g;detail(k)}
   return
  }
- fit(g==='all'?'all':'start')
+ if(g==='all')fit('all');
+ else if(scaleMode==='all')fit('start');
+ else mark()
 }
 function jump(hash){
  if(location.hash===hash)route();else location.hash=hash
 }
+$('scale').onclick=()=>setZoom(1);
 $('width').onclick=()=>fit('width');$('fit').onclick=()=>fit('all');
-$('smaller').onclick=()=>adjust(1/1.3);$('bigger').onclick=()=>adjust(1.3);
+$('smaller').onclick=()=>setZoom(zoom/1.3);$('bigger').onclick=()=>setZoom(zoom*1.3);
 $('full').onclick=async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await $('wide').requestFullscreen()};
 if(!document.fullscreenEnabled)$('full').hidden=true;
 document.onfullscreenchange=()=>{$('full').textContent=document.fullscreenElement?'Свернуть':'На весь экран'};
@@ -160,12 +169,17 @@ new ResizeObserver(()=>{
  if(!board.clientWidth)return;
  const y=board.scrollTop/zoom;
  if(scaleMode==='free'){sizeSheet(zoom);return}
- fit(scaleMode);board.scrollTop=y*zoom
+ const oldZoom=zoom;
+ sizeSheet(scaleFor(scaleMode));
+ if(oldZoom!==zoom){
+  board.scrollTop=y*zoom;
+  board.scrollLeft=(board.clientWidth<700?parts.start.x:mapW/2)*zoom-board.clientWidth/2
+ }
 }).observe(board);
 board.addEventListener('wheel',e=>{
  if(!e.ctrlKey&&!e.metaKey)return;
  e.preventDefault();const p=board.getBoundingClientRect();
- adjust(Math.exp(-Math.max(-120,Math.min(120,e.deltaY))*.008),e.clientX-p.left,e.clientY-p.top)
+ setZoom(zoom*Math.exp(-Math.max(-120,Math.min(120,e.deltaY))*.008),e.clientX-p.left,e.clientY-p.top)
 },{passive:false});
 let drag=null,moved=false;
 board.onpointerdown=e=>{
@@ -188,7 +202,7 @@ board.onclick=e=>{
  if(a&&!e.ctrlKey&&!e.metaKey){e.preventDefault();jump(a.getAttribute('href'))}
 };
 board.onkeydown=e=>{
- if(e.key==='+'||e.key==='=')adjust(1.3);else if(e.key==='-')adjust(1/1.3);
+ if(e.key==='+'||e.key==='=')setZoom(zoom*1.3);else if(e.key==='-')setZoom(zoom/1.3);
  else if(e.key==='0')fit('all');else return;
  e.preventDefault()
 };
@@ -208,9 +222,3 @@ matches.onclick=e=>{if(e.target.closest('a')){matches.hidden=true;lookup.value='
 lookup.onkeydown=e=>{if(e.key==='Escape'){matches.hidden=true;lookup.blur()}else if(e.key==='Enter'||e.key==='ArrowDown'){const a=matches.querySelector('a');if(a){e.preventDefault();if(e.key==='Enter')a.click();else a.focus()}}};
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('#legend'))matches.hidden=true});
 document.addEventListener('focusin',e=>{if(!e.target.closest('#legend'))matches.hidden=true});
-diagram.onpointerover=e=>{
- const a=e.target.closest('.part');
- if(jumpMark||!a||drag||$('reader').open||e.pointerType==='touch')return;
- mark(a.dataset.id)
-};
-diagram.onpointerout=e=>{if(!jumpMark&&!$('reader').open&&!e.relatedTarget?.closest?.('.part'))mark()};

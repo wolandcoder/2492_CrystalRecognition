@@ -119,8 +119,8 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 .legend span+span i{border-top-style:dashed}
 .idtag{font:12px var(--mono)}
 .headnote{color:#555;font-size:14px;margin:12px 0 16px}
-#reader{position:fixed;inset:0 0 0 auto;margin:0;padding:32px;width:min(460px,100%);height:100%;max-height:100%;max-width:100%;border:0;box-shadow:-10px 0 40px #0001;color:#111;overflow:auto}
-#reader::backdrop{background:rgb(0 0 0/.34)}body:has(#reader[open]){overflow:hidden}
+#reader{position:fixed;inset:0 0 0 auto;margin:0;padding:32px;width:min(460px,100%);height:100%;max-height:100%;max-width:100%;border:0;border-left:1px solid #ccc;box-shadow:-10px 0 40px #0001;color:#111;overflow:auto}
+#reader::backdrop{background:rgb(0 0 0/.12)}body:has(#reader[open]){overflow:hidden}
 .blockhead,.copyrow{justify-content:space-between;flex-wrap:wrap}
 #reader h2{margin:28px 0 12px}#reader h4{margin:22px 0 3px}#reader .copyrow{margin-top:32px;border-top:1px solid #bbb;padding-top:20px}
 #reader code,.cell code{overflow-wrap:anywhere;font-size:13px}
@@ -198,12 +198,12 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 <section id="flow">
 <div class="title"><div><h1>От кадра до выкладки</h1></div><div id="shortIntro">Камера снимает непрерывно. Для каждой ячейки станок ждет новый кадр.</div><div class="facts" id="totals"></div></div>
 <div id="wide"><div class="boardbar">
-<div class="tabs"><button id="asMap" aria-pressed="true">Автоцикл</button><button id="asModules" aria-pressed="false">Все модули</button><button id="asTable" aria-pressed="false">Входы и выходы</button><button id="asExample" aria-pressed="false">Пример</button></div>
+<div class="tabs"><button id="asModules" aria-pressed="true">Все модули</button><button id="asMap" aria-pressed="false">Автоцикл</button><button id="asTable" aria-pressed="false">Входы и выходы</button><button id="asExample" aria-pressed="false">Пример</button></div>
 <div id="legend"><label class="findBlock"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="findBlock" type="search" autocomplete="off" placeholder="Найти блок или функцию" aria-label="Найти блок или функцию на схеме"></label><div id="matches" hidden></div></div>
 <div class="tabs" id="walkTools">
 <button id="walkStart">Пройти по шагам →</button><button id="fitBrief" aria-pressed="false">Вписать</button>
 <a class="mainpdf" href="overview.pdf" target="_blank">PDF ↗</a></div>
-<div class="zoom" id="zoom"><button id="smaller" aria-label="Уменьшить">−</button><output id="scale"></output><button id="bigger" aria-label="Увеличить">+</button><button id="width">По ширине</button><button id="fit">Вся схема</button><button id="full">На весь экран</button></div></div>
+<div class="zoom" id="zoom"><button id="smaller" aria-label="Уменьшить">−</button><button id="scale" title="Установить 100%" aria-label="Установить масштаб 100%"></button><button id="bigger" aria-label="Увеличить">+</button><button id="width">По ширине</button><button id="fit">Вся схема</button><button id="full">На весь экран</button></div></div>
 <div id="quick">
 <div id="walk" hidden>
 <select id="caseChoice" aria-label="Сценарий"><option value="success">Выкладка</option><option value="miss">Потеря цели</option><option value="fault">Сбой привода</option><option value="again">Новая ячейка</option></select>
@@ -221,7 +221,7 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 <div id="board" tabindex="0" aria-label="Блок-схема от запуска до выкладки. Прокрутка листает, Ctrl или Cmd с колесом меняет масштаб.">
 <svg id="diagram" xmlns="http://www.w3.org/2000/svg" aria-label="Модули, условия, входы и выходы"></svg>
 </div>
-<div class="underMap"><span id="hint">Прокручивайте вниз по ходу работы. Нажмите на блок для просмотра входов, выходов и кода.</span><a class="mainpdf" href="map.pdf" target="_blank">Схема на одном листе PDF ↗</a></div>
+<div class="underMap"><span id="hint">Масштаб можно менять кнопками − и +. Нажмите на процент для возврата к 100%.</span><a class="mainpdf" href="map.pdf" target="_blank">Схема на одном листе PDF ↗</a></div>
 </div>
 </div><div id="example" hidden>
 <div class="copyrow"><h2>Путь одного кристалла</h2><div class="tabs"><button id="present">Цель видна</button><button id="missing">Цель пропала</button></div></div>
@@ -298,7 +298,7 @@ function view(id){
  if(id!=='asMap')endWalk();
  $('contracts').hidden=id!=='asTable';$('example').hidden=id!=='asExample';$('workspace').hidden=id!=='asModules';
 }
-for(const [id,dest] of entries({asMap:'#flow',asModules:'#flow|modules',asTable:'#flow|asTable',asExample:'#flow|asExample'}))$(id).onclick=()=>jump(dest);
+for(const [id,dest] of entries({asMap:'#flow|overview',asModules:'#flow|modules',asTable:'#flow|asTable',asExample:'#flow|asExample'}))$(id).onclick=()=>jump(dest);
 function example(lost){
  $('present').setAttribute('aria-pressed',String(!lost));$('missing').setAttribute('aria-pressed',String(lost));
  $('targetmark').style.visibility=lost?'hidden':'visible';$('neighbor').style.visibility=lost?'visible':'hidden';
@@ -360,7 +360,7 @@ function route(){
  if(tab==='code'){$('query').value='';$('owner').value=f==='person'?fn:'';f==='person'?render():render(f,fn)}
  if($('reader').open)$('reader').close();
  if(tab==='flow'){
-  const id=['asTable','asExample'].includes(f)?f:['map','modules','all'].includes(f)||Object.hasOwn(flows,f)?'asModules':'asMap';
+  const id=['asTable','asExample'].includes(f)?f:['overview','brief'].includes(f)?'asMap':'asModules';
   view(id);
   if(id==='asModules')showMap(f,fn);
   if(f==='brief'&&Object.hasOwn(brief,fn))showBrief(fn);

@@ -1,11 +1,11 @@
-body:has(#flow:not([hidden])) :is(header,main,.end){max-width:none;padding-inline:2.6vw}
-body:has(#flow:not([hidden])) main{padding-top:20px}
+body:has(#flow:not([hidden])) :is(header,main,.end){max-width:none;padding-inline:1.55vw}
+body:has(#flow:not([hidden])) main{padding-top:12px}
 #flow h1{font-size:clamp(25px,2.4vw,36px)}
 #flow .title{align-items:center}
 #totals{padding:0;gap:17px}
 #totals a{display:block}
 #totals b{font-size:17px;margin-right:5px}
-#wide .boardbar{gap:12px;margin:16px 0 10px}
+#wide .boardbar{gap:12px;margin:10px 0}
 #legend{position:relative;flex:1;max-width:385px;min-width:215px}
 .findBlock{display:flex;align-items:center;gap:8px;border:1px solid #bbb;border-radius:6px;padding:0 12px;height:36px;font-size:14px}
 .findBlock span{font-size:25px;line-height:1}
@@ -17,29 +17,46 @@ body:has(#flow:not([hidden])) main{padding-top:20px}
 #wide{--rule:#bbb}
 #symbols{display:flex;align-items:center;justify-content:center;gap:clamp(10px,2.1vw,39px);border:1px solid var(--rule);border-bottom:0;border-radius:6px 6px 0 0;padding:10px 12px;font-size:13px;overflow:auto}
 #symbols span{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
-#board{height:clamp(420px,calc(100dvh - 295px),1550px);position:relative;overflow:auto;border:1px solid var(--rule);border-radius:0 0 6px 6px;background:#fff;cursor:grab;user-select:none;scrollbar-width:thin}
+#board{height:clamp(420px,calc(100dvh - 238px),1550px);position:relative;overflow:auto;border:1px solid var(--rule);border-radius:0 0 6px 6px;background:#fff;cursor:grab;user-select:none;scrollbar-width:thin}
+#zoom #scale{width:54px;padding-inline:0;text-align:center;font-variant-numeric:tabular-nums}
+@media(min-width:921px){
+ body:has(#flow:not([hidden])) header{height:58px}
+}
 #board:active{cursor:grabbing}
+@media(max-width:540px){
+ #flow .title{margin-inline:4px}
+ #wide .boardbar>.tabs:first-child button{text-align:center}
+ #zoom{gap:2px}
+ #zoom button{white-space:nowrap}
+}
+@media(max-width:360px){
+ #wide #zoom button{font-size:11px;padding-inline:3px}
+ #wide #zoom #scale{width:37px}
+}
 #diagram{display:block;margin:auto;font:18px Arial,sans-serif}
 .part{cursor:pointer;fill:white;outline:none}
 .part path{stroke:#111;stroke-width:2.1}
 .part text{fill:#101010;text-anchor:middle;pointer-events:none}
-.part.shape-end,.part.shape-fork,.part.active,.part:focus-visible{fill:#111}
-.part.shape-end text,.part.active text,.part:focus-visible text{fill:white}
-.part.shape-end.active path,.part.shape-end:focus-visible path{stroke-width:6}
-.part.neighbor path{stroke-width:3.8}
-.name{font-size:22px;font-weight:600;letter-spacing:-.25px}
-.method{font:16px 'Courier New',monospace}
-.shape-decision .name{font-size:20px}
-.shape-decision .method{font:16px Arial,sans-serif}
+.part.shape-end,.part.shape-fork{fill:#111}
+.part.shape-end text{fill:white}
+.part.active path,.part:focus-visible path{stroke-width:5}
+
+.name{font-size:26px;font-weight:600;letter-spacing:-.35px}
+.method{font:20px Arial,sans-serif}
+.part:is(.shape-end,[data-id=compare],[data-id=wait]) .name{font-size:24px}
+.part[data-id=world] .name{font-size:23px}
+.shape-decision .name{font-size:23px}
+.shape-decision .method{font-size:19px}
 .part.shape-link .name{font-size:26px}
 .part.shape-link{cursor:pointer}
 .wire polyline{stroke:#111;stroke-width:2.1;fill:none;stroke-linejoin:round}
 .wire.data polyline{stroke-dasharray:8 5}
 .wire.loop polyline{stroke-width:2}
-.wire text{font:18px Arial,sans-serif;paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round;fill:#111}
+.wire text{font:20px Arial,sans-serif;paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round;fill:#111}
+.wire.short text{font-size:17px}
 .wire.active polyline{stroke-width:4}
-.wire.active text{font-weight:bold}
-#zoom button[aria-pressed=true]{border-color:#111;font-weight:600}
+#diagram a:hover,#overviewGraph a:hover{text-decoration:none}
+#zoom button[aria-pressed=true]{border-color:#111}
 #zoom button:disabled{opacity:.5;cursor:default}
 .underMap{display:flex;justify-content:space-between;align-items:baseline;color:#444;margin:8px 0;gap:20px;font-size:14px}
 .underMap a{flex-shrink:0;color:#111}
@@ -48,7 +65,7 @@ body:has(#flow:not([hidden])) main{padding-top:20px}
 #wide:fullscreen .boardbar{margin-top:0}
 @media(max-width:1120px){
  #legend{max-width:none;order:3;flex:1 0 100%}
- #board{height:clamp(430px,calc(100dvh - 335px),900px)}
+ #board{height:clamp(430px,calc(100dvh - 294px),900px)}
  #wide:fullscreen #board{height:calc(100dvh - 222px)}
  #symbols{justify-content:flex-start}
 }
@@ -60,9 +77,9 @@ body:has(#flow:not([hidden])) main{padding-top:20px}
  #zoom{width:100%;justify-content:space-between}
  #wide .boardbar{gap:8px}
  .underMap{flex-direction:column;gap:6px}
- #board{height:clamp(390px,calc(100dvh - 380px),680px)}
+ #board{height:clamp(390px,calc(100dvh - 335px),680px)}
  #wide:fullscreen #board{height:calc(100dvh - 255px)}
  .findBlock input{font-size:16px}
  #zoom button{font-size:12px;padding:8px 5px}
- #scale{width:34px}
+ #zoom #scale{width:44px;padding-inline:0}
 }
