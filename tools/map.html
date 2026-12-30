@@ -151,7 +151,22 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 .stage h3{font-size:18px}.stage p{max-width:850px}
 #dataset,#work{padding-bottom:10px}
 #dataset .head,#work .head{margin-top:32px}
-#team .person{gap:4vw}
+#team .person{gap:4vw;scroll-margin-top:12px}
+#teamLinks{display:flex;flex-wrap:wrap;gap:8px 26px;margin-top:22px}
+#teamLinks a{border-bottom:1px solid #999;font-weight:550;padding:4px 0}
+#teamLinks a:hover{border-color:#111;text-decoration:none}
+#team .people{margin-top:20px}
+#team .person li{margin-bottom:14px;line-height:1.55}
+#team .person footer{font-weight:400;border-top:1px solid #ccc;padding-top:12px;font-size:16px}
+#team .person h3{line-height:1.25}
+#team .person .worklinks{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+#team .person .worklinks a{margin:0;font-size:15px}
+@media(max-width:850px){
+ #team .person{grid-template-columns:1fr}
+ #team .person .worklinks{flex-direction:row;flex-wrap:wrap;gap:6px 20px}
+ #teamLinks{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+ #teamLinks a{font-size:14px}
+}
 #team .person .link{display:inline-flex;margin-right:14px}.moduleline{font:13px/1.5 var(--mono);overflow-wrap:anywhere;padding-block:4px 10px}
 .mainpdf{font-size:14px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
 @media(min-width:1040px){.board{max-height:none}}
@@ -268,8 +283,8 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 <h1>Модули и функции</h1><p class="sub">Найдите файл, класс или функцию. Откройте функцию, чтобы увидеть ее входы, ветви, циклы, выходы и ссылки на исходный код. Связи найдены по тексту программы. Динамические вызовы могут отсутствовать.</p>
 <div class="tools"><label><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="query" placeholder="Поиск по имени, пути или описанию" aria-label="Поиск функций"></label><select id="owner" aria-label="Ответственный"><option value="">Все участники</option></select><button id="clear">Сбросить</button></div>
 <div id="count" class="muted" aria-live="polite"></div><div id="list"></div></section>
-<section id="team" hidden><div class="title"><div><h1>Распределение работ</h1><p class="sub">Кто разрабатывает каждый узел и что передает остальным участникам.</p></div><a class="action download" href="team.pdf" download="CrystalRecognition-Team.pdf"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 1v12m-5-5 5 5 5-5M2 13v5h16v-5"/></svg>Скачать PDF проекта</a></div>
-<div class="people" id="people"></div><div class="head"><h2>Передача сборки на стенд</h2></div><ol class="gates" id="gates"></ol>
+<section id="team" hidden><div class="title"><div><h1>Распределение работ</h1><p class="sub">Задачи по модулям, порядок работы и передача результатов.</p></div><a class="action download" href="team.pdf" download="CrystalRecognition-Team.pdf"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 1v12m-5-5 5 5 5-5M2 13v5h16v-5"/></svg>План в PDF</a></div>
+<div id="teamLinks" aria-label="Перейти к задачам участника"></div><div class="people" id="people"></div><div class="head"><h2>Передача сборки на стенд</h2></div><ol class="gates" id="gates"></ol>
 </section></main><dialog id="reader" aria-labelledby="unitname"></dialog>
 <footer class="end"><a href="https://github.com/wolandcoder/2492_CrystalRecognition">2492_CrystalRecognition ↗</a><a id="version"></a><a href="team.pdf">Схема и команда · PDF ↓</a></footer>
 <script>
@@ -327,9 +342,30 @@ $('stages').innerHTML=stages.map(([h,p])=>'<article class="stage"><h3>'+esc(h)+'
 const unit=(n,forms)=>forms[new Intl.PluralRules('ru').select(n)]||forms.many;
 const functionsCount=data.modules.reduce((n,m)=>n+m.rows.length,0);
 $('totals').innerHTML=[['code',data.modules.length,unit(data.modules.length,{one:'модуль',few:'модуля',many:'модулей'})],['code',functionsCount,unit(functionsCount,{one:'функция',few:'функции',many:'функций'})],['team',data.team.length,'участника']].map(([id,n,label])=>'<a href="#'+id+'"><b>'+n+'</b>'+label+'</a>').join('');
-const areas=['gui.py · cycle.py · transport.py','Pibot / core.py · link.py · fluidnc.py','__camera / mods · tools/dec24.json · evaluate_cv.py','calibration.py · tests/'];
-const steps=items=>items.map(s=>'<li>'+esc(s.replace(/^\d+\. /,''))+'</li>').join('');
-$('people').innerHTML=data.team.map((p,i)=>'<article class="person"><div><div class="cap">'+esc(p.role)+'</div><h3>'+esc(p.name)+'</h3><p>'+esc(p.intro)+'</p><div class="moduleline">'+areas[i]+'</div>'+(i===1?'<a class="link" href="'+base+'/grbl_core">Модули ядра ↗</a>':'<a class="link" href="#code|person|'+i+'">Открыть модули ↗</a>')+'</div><div><ol>'+steps(p.steps)+'</ol><footer>'+esc(p.done)+'</footer></div></article>').join('');
+const teamAreas=[
+ ['control','gui.py · cycle.py · transport.py',[
+  ['Проверка цели','#code|cycle.py|fresh_target'],['Цикл переноса','#code|cycle.py|run_cycle']]],
+ ['pibot','Pibot / core.py · link.py · fluidnc.py',[
+  ['Модули ядра',base+'/grbl_core'],['Связь с приложением','#code|transport.py|PiBot.position']]],
+ ['vision','__particle_centers.py · tools/dec24.json · evaluate_cv.py',[
+  ['Разделение кристаллов','#code|__particle_centers.py|Mod._split_touching'],
+  ['Определение стороны','#code|__particle_centers.py|Mod._classify_side'],
+  ['Сопровождение целей','#code|__particle_centers.py|Mod._update_tracks'],['Работа с датасетом','#dataset']]],
+ ['calibration','calibration.py · test_system.py · test_vision.py',[
+  ['Расчет калибровки','#code|calibration.py|PerspectiveCalibrator.compute'],
+  ['Тест прерванного переноса','#code|test_system.py|test_failure_does_not_consume_slot']]]
+];
+const steps=items=>items.map(s=>{
+ const task=esc(s.replace(/^\d+\. /,'')).replace(/^\*\*(.+?)\*\* /,'<strong>$1</strong> ');
+ return '<li>'+task+'</li>'
+}).join('');
+$('teamLinks').innerHTML=data.team.map((p,i)=>'<a href="#team|'+teamAreas[i][0]+'">'+esc(p.name.split(' ').slice(0,2).reverse().join(' '))+' ↓</a>').join('');
+$('people').innerHTML=data.team.map((p,i)=>{
+ const [key,files,links]=teamAreas[i];
+ const refs=i===1?links:[...links,['Все модули участника','#code|person|'+i]];
+ const shortcuts=refs.map(([label,href])=>'<a class="link" href="'+esc(href)+'">'+esc(label)+' ↗</a>').join('');
+ return '<article class="person" id="team-'+key+'"><div><div class="cap">'+esc(p.role)+'</div><h3>'+esc(p.name)+'</h3><p>'+esc(p.intro)+'</p><div class="moduleline">'+esc(files)+'</div><div class="worklinks">'+shortcuts+'</div></div><div><ol>'+steps(p.steps)+'</ol><footer><strong>Результат работы</strong><br>'+esc(p.done)+'</footer></div></article>'
+}).join('');
 $('gates').innerHTML=steps(data.gates);
 data.team.forEach((p,i)=>{if(i!==1)$('owner').add(new Option(p.name.split(' ')[0],i))});
 function render(file,fn){
@@ -368,6 +404,7 @@ function route(){
  if(tab!=='flow'||!f||f==='asExample'||f==='asTable')window.scrollTo(0,0);
  if(tab!=='flow'&&document.fullscreenElement)document.exitFullscreen();
  if(tab==='flow'&&f&&!$('workspace').hidden&&$('wide').getBoundingClientRect().top>innerHeight/2)$('wide').scrollIntoView();
+ if(tab==='team'&&f)$('team-'+f)?.scrollIntoView({block:'start'});
  if(tab==='code'&&fn&&f!=='person')document.querySelector('.fn')?.scrollIntoView({block:'start'});
 }
 function search(){history.replaceState(null,'','#code');render()}
