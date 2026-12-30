@@ -90,6 +90,7 @@ def build():
     sha = re.search(r"@([a-f0-9]{40})", (ROOT / "requirements.txt").read_text()).group(1)
     data = json.dumps(
         dict(modules=modules, team=team, sha=sha,
+             overview=json.loads((ROOT / "tools/overview.json").read_text("utf-8")),
              chart=json.loads((ROOT / "tools/chart.json").read_text("utf-8")),
              flows=json.loads((ROOT / "tools/flows.json").read_text("utf-8")),
              structure=json.loads((ROOT / "tools/structure.json").read_text("utf-8")),
@@ -97,7 +98,7 @@ def build():
         ensure_ascii=False,
     )
     template = (ROOT / "tools/map.html").read_text(encoding="utf-8")
-    for asset in ("logic.css", "logic.js", "atlas.css", "atlas.js"):
+    for asset in ("logic.css", "logic.js", "atlas.css", "atlas.js", "overview.css", "overview.js"):
         template = template.replace("/*" + asset + "*/", (ROOT / "tools" / asset).read_text("utf-8"))
     html = template.replace("/*DATA*/", data.replace("<", r"\u003c"))
     (ROOT / "docs").mkdir(exist_ok=True)

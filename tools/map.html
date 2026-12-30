@@ -184,6 +184,7 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 @media(max-width:680px){.note{flex-wrap:wrap}.note code{max-width:100%}.stage code{overflow-wrap:anywhere}.sub{line-height:1.43}}
 /*logic.css*/
 /*atlas.css*/
+/*overview.css*/
 </style>
 </head>
 <body>
@@ -195,11 +196,26 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 </header></div>
 <main>
 <section id="flow">
-<div class="title"><div><h1>От кадра до выкладки</h1></div><div class="facts" id="totals"></div></div>
+<div class="title"><div><h1>От кадра до выкладки</h1></div><div id="shortIntro">Камера снимает непрерывно. Для каждой ячейки станок ждет новый кадр.</div><div class="facts" id="totals"></div></div>
 <div id="wide"><div class="boardbar">
-<div class="tabs"><button id="asMap" aria-pressed="true">Схема</button><button id="asTable" aria-pressed="false">Входы и выходы</button><button id="asExample" aria-pressed="false">Пример</button></div>
+<div class="tabs"><button id="asMap" aria-pressed="true">Автоцикл</button><button id="asModules" aria-pressed="false">Все модули</button><button id="asTable" aria-pressed="false">Входы и выходы</button><button id="asExample" aria-pressed="false">Пример</button></div>
 <div id="legend"><label class="findBlock"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input id="findBlock" type="search" autocomplete="off" placeholder="Найти блок или функцию" aria-label="Найти блок или функцию на схеме"></label><div id="matches" hidden></div></div>
+<div class="tabs" id="walkTools">
+<button id="walkStart">Пройти по шагам →</button><button id="fitBrief" aria-pressed="false">Вписать</button>
+<a class="mainpdf" href="overview.pdf" target="_blank">PDF ↗</a></div>
 <div class="zoom" id="zoom"><button id="smaller" aria-label="Уменьшить">−</button><output id="scale"></output><button id="bigger" aria-label="Увеличить">+</button><button id="width">По ширине</button><button id="fit">Вся схема</button><button id="full">На весь экран</button></div></div>
+<div id="quick">
+<div id="walk" hidden>
+<select id="caseChoice" aria-label="Сценарий"><option value="success">Выкладка</option><option value="miss">Потеря цели</option><option value="fault">Сбой привода</option><option value="again">Новая ячейка</option></select>
+<div id="stepText" aria-live="polite"></div>
+<div class="tabs"><button id="previous" aria-label="Предыдущий шаг">←</button><output id="stepCount"></output><button id="next" aria-label="Следующий шаг">→</button><button id="walkClose" aria-label="Закрыть пример">×</button></div>
+</div>
+<div id="briefStages" aria-label="Перейти к этапу"><button>Камера</button><button>Поиск</button><button>Подвод</button><button>Перенос</button></div>
+<div id="quickScroll" tabindex="0" aria-label="Автоцикл. Нажмите на блок для просмотра модуля и функций.">
+<svg id="overviewGraph" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1540 762" aria-label="Два параллельных процесса. Камера обновляет снимок, станок выбирает цель и выполняет перенос."></svg>
+</div>
+<div class="underMap"><span><b>→</b> Порядок действий　<b>┄▶</b> Передача данных　Нажмите на блок, чтобы открыть его функции.</span><a href="#flow|modules">Открыть все модули ↗</a></div>
+</div>
 <div id="workspace">
 <div id="symbols" aria-label="Обозначения блок-схемы"></div>
 <div id="board" tabindex="0" aria-label="Блок-схема от запуска до выкладки. Прокрутка листает, Ctrl или Cmd с колесом меняет масштаб.">
@@ -272,13 +288,17 @@ const headers=['Модуль','Вход','Обработка','Выход и п�
 $('contracts').innerHTML='<div class="gridtable">'+headers.map(h=>'<div class="cell label">'+h+'</div>').join('')+nodes.map((n,i)=>'<div class="cell"><strong>'+num(i)+' / '+esc(n[0])+'</strong>'+people[n[4]]+nodeLink(n)+'</div>'+n.slice(5).map((s,k)=>'<div class="cell"><small>'+headers[k+1]+'</small>'+esc(s)+'</div>').join('')).join('')+'</div>';
 /*logic.js*/
 /*atlas.js*/
+/*overview.js*/
 function view(id){
- const tabs=['asMap','asTable','asExample'];
+ const tabs=['asMap','asModules','asTable','asExample'];
  tabs.forEach(t=>$(t).setAttribute('aria-pressed',String(t===id)));
- $('board').hidden=$('guide').hidden=$('zoom').hidden=$('legend').hidden=id!=='asMap';
- $('contracts').hidden=id!=='asTable';$('example').hidden=id!=='asExample';$('workspace').hidden=id!=='asMap';
+ $('board').hidden=$('guide').hidden=$('zoom').hidden=$('legend').hidden=id!=='asModules';
+ $('quick').hidden=$('shortIntro').hidden=$('walkTools').hidden=id!=='asMap';
+ $('totals').hidden=id==='asMap';
+ if(id!=='asMap')endWalk();
+ $('contracts').hidden=id!=='asTable';$('example').hidden=id!=='asExample';$('workspace').hidden=id!=='asModules';
 }
-['asMap','asTable','asExample'].forEach(id=>$(id).onclick=()=>{location.hash='flow|'+(id==='asMap'?'all':id)});
+for(const [id,dest] of entries({asMap:'#flow',asModules:'#flow|modules',asTable:'#flow|asTable',asExample:'#flow|asExample'}))$(id).onclick=()=>jump(dest);
 function example(lost){
  $('present').setAttribute('aria-pressed',String(!lost));$('missing').setAttribute('aria-pressed',String(lost));
  $('targetmark').style.visibility=lost?'hidden':'visible';$('neighbor').style.visibility=lost?'visible':'hidden';
@@ -340,11 +360,10 @@ function route(){
  if(tab==='code'){$('query').value='';$('owner').value=f==='person'?fn:'';f==='person'?render():render(f,fn)}
  if($('reader').open)$('reader').close();
  if(tab==='flow'){
-  const id=['asTable','asExample'].includes(f)?f:'asMap';
+  const id=['asTable','asExample'].includes(f)?f:['map','modules','all'].includes(f)||Object.hasOwn(flows,f)?'asModules':'asMap';
   view(id);
-  if(id==='asMap'){
-   showMap(f,fn);
-  }
+  if(id==='asModules')showMap(f,fn);
+  if(f==='brief'&&Object.hasOwn(brief,fn))showBrief(fn);
  }
  if(tab!=='flow'||!f||f==='asExample'||f==='asTable')window.scrollTo(0,0);
  if(tab!=='flow'&&document.fullscreenElement)document.exitFullscreen();

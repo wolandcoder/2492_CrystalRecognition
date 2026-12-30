@@ -126,3 +126,40 @@ def test_chart_paths():
         steps = route.split()
         assert set(zip(steps, steps[1:])) <= edges
     assert ("overlay", "move") not in edges
+
+
+def test_overview():
+    """Проверяет входы, развилки, повторы и выходы каждого сценария автоцикла."""
+    summary = json.loads((ROOT / "tools/overview.json").read_text("utf-8"))
+    chart = json.loads((ROOT / "tools/chart.json").read_text("utf-8"))
+    nodes = summary["nodes"]
+    edges = {(a, b): (label, kind) for a, b, label, *_, kind in summary["edges"]}
+    assert len(edges) == len(summary["edges"])
+    for key, node in nodes.items():
+        assert len(node["details"]) == 3 and all(node["details"])
+        assert node["story"] and node["modules"]
+        for module_id in node["modules"]:
+            assert chart["nodes"][module_id]["refs"]
+        outgoing = [v for (a, b), v in edges.items() if a == key]
+        if node["shape"] == "decision":
+            assert sorted(label.split()[0] for label, _ in outgoing) == ["Да", "Нет"]
+        if not outgoing:
+            assert key in {"stop", "timeout", "finish"}
+    assert {pair for pair, (_, kind) in edges.items() if kind == "data"} == {
+        ("snapshot", "check"), ("profile", "offset")
+    }
+    assert {pair for pair, (_, kind) in edges.items() if kind == "loop"} == {
+        ("snapshot", "camera"), ("retry", "check"), ("full", "home")
+    }
+    visited = set()
+    for name, end in (("success", "finish"), ("miss", "timeout"), ("fault", "stop"), ("again", "home")):
+        path = summary["cases"][name].split()
+        visited.update(path)
+        assert path[0] == "start" and path[-1] == end
+        # В рассказе есть два переключения между источниками данных и потоком станка.
+        assert set(zip(path, path[1:])) - edges.keys() <= {("home", "camera"), ("check", "profile")}
+        if name == "miss":
+            assert "move" not in path and path.count("retry") == 2
+        if name == "fault":
+            assert "take" not in path and "drop" not in path
+    assert visited == set(nodes)
