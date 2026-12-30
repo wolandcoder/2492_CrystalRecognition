@@ -117,11 +117,6 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 .legend{font-size:13px;color:#444;gap:17px;flex-wrap:wrap}
 .legend i{display:inline-block;width:28px;border-top:1.6px solid black;vertical-align:middle;margin-right:6px}
 .legend span+span i{border-top-style:dashed}
-.board{border:1px solid #aaa;border-radius:9px;overflow:auto;overscroll-behavior:contain;background:radial-gradient(#ddd .8px,transparent 1px) 0 0/16px 16px;max-height:80vh;cursor:grab}
-.board:active{cursor:grabbing}.board:fullscreen{max-height:none;background-color:white;border:0;border-radius:0}
-#canvas{position:relative;margin:auto}
-#diagram{position:absolute;top:0;left:0;transform-origin:top left;width:1208px;height:610px}
-#diagram>svg{position:absolute;inset:0;overflow:visible}
 .idtag{font:12px var(--mono)}
 .headnote{color:#555;font-size:14px;margin:12px 0 16px}
 #reader{position:fixed;inset:0 0 0 auto;margin:0;padding:32px;width:min(460px,100%);height:100%;max-height:100%;max-width:100%;border:0;box-shadow:-10px 0 40px #0001;color:#111;overflow:auto}
@@ -188,6 +183,7 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 #reader button:disabled{cursor:default}
 @media(max-width:680px){.note{flex-wrap:wrap}.note code{max-width:100%}.stage code{overflow-wrap:anywhere}.sub{line-height:1.43}}
 /*logic.css*/
+/*atlas.css*/
 </style>
 </head>
 <body>
@@ -199,18 +195,17 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 </header></div>
 <main>
 <section id="flow">
-<div class="title"><div><h1>Как работает система</h1><p class="sub">От кадра камеры до выкладки кристалла. Выберите процесс, затем нажмите на блок, чтобы пройти по его ветвям и открыть функции.</p></div><div class="facts" id="totals"></div></div>
+<div class="title"><div><h1>Схема системы</h1></div><div class="facts" id="totals"></div></div>
 <div id="wide"><div class="boardbar">
 <div class="tabs"><button id="asMap" aria-pressed="true">Схема</button><button id="asTable" aria-pressed="false">Входы и выходы</button><button id="asExample" aria-pressed="false">Пример</button></div>
-<div class="legend" id="legend"><span><i></i>Переход</span><span><i></i>Повтор или обмен данными</span></div>
-<div class="zoom" id="zoom"><button id="smaller" aria-label="Уменьшить">−</button><output id="scale"></output><button id="bigger" aria-label="Увеличить">+</button><button id="fit">Вписать</button><button id="full">На весь экран</button></div></div>
+<div id="legend"><label class="findBlock"><span aria-hidden="true">⌕</span><input id="findBlock" type="search" autocomplete="off" placeholder="Найти блок или функцию" aria-label="Найти блок или функцию на схеме"></label><div id="matches" hidden></div></div>
+<div class="zoom" id="zoom"><button id="smaller" aria-label="Уменьшить">−</button><output id="scale"></output><button id="bigger" aria-label="Увеличить">+</button><button id="fit">Вся схема</button><button id="full">На весь экран</button></div></div>
 <div id="workspace">
-<select id="mobileProcess" aria-label="Выбор процесса"></select><div id="processes" aria-label="Процессы"></div>
-<div class="scene">
-<div class="sceneHead"><h2 id="flowtitle"></h2><p id="flowdesc"></p></div>
-<div class="board" id="board" tabindex="0" aria-label="Блок-схема. Выберите блок или перемещайте схему стрелками.">
-<div id="canvas"><div id="diagram"></div></div></div>
-<div id="processLinks"></div></div></div>
+<div id="board" tabindex="0" aria-label="Вся система. Перетаскивайте мышью, приближайте колесом или кнопками плюс и минус. Стрелки перемещают область просмотра.">
+<svg id="diagram" xmlns="http://www.w3.org/2000/svg" aria-label="Связи модулей установки"></svg>
+</div>
+<div class="underMap"><span id="hint">Нажмите на заголовок, чтобы приблизить участок, или на блок, чтобы открыть его логику.</span><a class="mainpdf" href="map.pdf" target="_blank">Вся схема на одном листе PDF ↗</a></div>
+</div>
 </div><div id="example" hidden>
 <div class="copyrow"><h2>Путь одного кристалла</h2><div class="tabs"><button id="present">Цель видна</button><button id="missing">Цель пропала</button></div></div>
 <div class="sample"><div><svg viewBox="0 0 400 225" width="100%" role="img" aria-label="Тестовый кадр 200 на 100 пикселей с центром в точке 100, 50">
@@ -225,7 +220,7 @@ h1{font-size:clamp(34px,3.8vw,48px)}
 <div id="reading" aria-live="polite"></div></div>
 </div>
 <div id="contracts" hidden></div>
-<p class="headnote" id="guide">Ромб обозначает условие. Пунктир показывает повтор, событие или обмен данными. Перетащите схему мышью или пальцем. Для печати откройте <a class="mainpdf" href="team.pdf">PDF проекта</a>.</p>
+<p class="headnote" id="guide">Толстые стрелки связывают процессы, тонкие показывают порядок действий. Ромб обозначает условие. Пунктир показывает повтор, событие или обмен данными. <a class="mainpdf" href="team.pdf">Подробный PDF проекта</a></p>
 <div class="note"><strong>Что подтверждает станок</strong><span>Idle и MPos показывают состояние контроллера и положение осей. Сигнал включения насоса не доказывает, что трубка удерживает кристалл. Фактический результат записывает оператор.</span></div>
 <div class="head"><h2>Контрольные точки</h2></div>
 <div class="cols">
@@ -275,39 +270,14 @@ const nodeLink=n=>'<a class="link" href="'+esc(codeURL(n[3]))+'">'+(n[3]==='exte
 const headers=['Модуль','Вход','Обработка','Выход и получатель'];
 $('contracts').innerHTML='<div class="gridtable">'+headers.map(h=>'<div class="cell label">'+h+'</div>').join('')+nodes.map((n,i)=>'<div class="cell"><strong>'+num(i)+' / '+esc(n[0])+'</strong>'+people[n[4]]+nodeLink(n)+'</div>'+n.slice(5).map((s,k)=>'<div class="cell"><small>'+headers[k+1]+'</small>'+esc(s)+'</div>').join('')).join('')+'</div>';
 /*logic.js*/
-let zoom=1,drag,autoFit=true;
-function resizeBoard(z){
- const el=$('board');if(!el.clientWidth)return;
- zoom=Math.min(2.4,Math.max(0.22,z));
- $('canvas').style.width=1208*zoom+'px';$('canvas').style.height=height*zoom+'px';
- $('diagram').style.transform='scale('+zoom+')';$('scale').textContent=Math.round(zoom*100)+'%';
-}
-function fit(force=false){
- const el=$('board');autoFit=true;
- resizeBoard(Math.max(force?0:0.84,(el.clientWidth-1)/1208));
- if(force)el.scrollTo(0,0);
-}
-$('fit').onclick=()=>fit(true);
-function manualZoom(mult){
- const el=$('board'),cx=(el.scrollLeft+el.clientWidth/2)/zoom,cy=(el.scrollTop+el.clientHeight/2)/zoom;
- autoFit=false;resizeBoard(zoom*mult);
- el.scrollTo(cx*zoom-el.clientWidth/2,cy*zoom-el.clientHeight/2)
-}
-$('smaller').onclick=()=>manualZoom(1/1.2);$('bigger').onclick=()=>manualZoom(1.2);
-$('full').onclick=async()=>{if(document.fullscreenElement)await document.exitFullscreen();else await $('wide').requestFullscreen()};
-if(!document.fullscreenEnabled)$('full').hidden=true;
-document.onfullscreenchange=()=>{$('full').textContent=document.fullscreenElement?'Свернуть':'На весь экран';fit()};
-window.addEventListener('resize',()=>{if(autoFit)fit()});
-$('board').onpointerdown=e=>{if(e.pointerType==='mouse'&&e.button===0)drag=[e.clientX,e.clientY,$('board').scrollLeft,$('board').scrollTop]};
-$('board').onpointermove=e=>{if(!drag||!e.buttons)return;const dx=e.clientX-drag[0],dy=e.clientY-drag[1];if(Math.abs(dx)+Math.abs(dy)>4){$('board').setPointerCapture(e.pointerId);$('board').scrollTo(drag[2]-dx,drag[3]-dy)}};
-window.addEventListener('pointerup',()=>drag=null);
+/*atlas.js*/
 function view(id){
  const tabs=['asMap','asTable','asExample'];
  tabs.forEach(t=>$(t).setAttribute('aria-pressed',String(t===id)));
  $('board').hidden=$('guide').hidden=$('zoom').hidden=$('legend').hidden=id!=='asMap';
- $('contracts').hidden=id!=='asTable';$('example').hidden=id!=='asExample';$('workspace').hidden=id!=='asMap';if(id==='asMap')fit();
+ $('contracts').hidden=id!=='asTable';$('example').hidden=id!=='asExample';$('workspace').hidden=id!=='asMap';
 }
-['asMap','asTable','asExample'].forEach(id=>$(id).onclick=()=>{location.hash='flow|'+(id==='asMap'?current:id)});
+['asMap','asTable','asExample'].forEach(id=>$(id).onclick=()=>{location.hash='flow|'+(id==='asMap'?'all':id)});
 function example(lost){
  $('present').setAttribute('aria-pressed',String(!lost));$('missing').setAttribute('aria-pressed',String(lost));
  $('targetmark').style.visibility=lost?'hidden':'visible';$('neighbor').style.visibility=lost?'visible':'hidden';
@@ -372,19 +342,17 @@ function route(){
   const id=['asTable','asExample'].includes(f)?f:'asMap';
   view(id);
   if(id==='asMap'){
-   draw(Object.hasOwn(data.flows,f)?f:'system');
-   if(fn&&Object.hasOwn(data.flows[current].nodes,fn))detail(fn);
-   requestAnimationFrame(()=>{fit();if(fn&&innerWidth<721)$('diagram').querySelector('.selected')?.scrollIntoView({block:'center',inline:'center'})})
+   showMap(f,fn);
   }
  }
- if(!fn||tab!=='flow')window.scrollTo(0,0);
- if(tab==='flow'&&Object.hasOwn(data.flows,f)&&!fn&&innerWidth<721)$('workspace').scrollIntoView();
+ if(tab!=='flow'||!f||f==='asExample'||f==='asTable')window.scrollTo(0,0);
+ if(tab==='flow'&&f&&innerWidth<721&&!$('workspace').hidden)$('wide').scrollIntoView();
  if(tab==='code'&&fn&&f!=='person')document.querySelector('.fn')?.scrollIntoView({block:'start'});
 }
 function search(){history.replaceState(null,'','#code');render()}
 function openSearch(){if(location.hash!=='#code'){location.hash='code';route()}$('query').focus();$('query').select()}
 $('search').onclick=openSearch;
-document.addEventListener('keydown',e=>{if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.target!==$('query')){e.preventDefault();openSearch()}});
+document.addEventListener('keydown',e=>{if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target.matches('input,select')){e.preventDefault();openSearch()}});
 $('clear').onclick=()=>{history.replaceState(null,'','#code');route();$('query').focus()};
 $('query').oninput=search;$('owner').onchange=search;window.onhashchange=route;route();
 </script></body></html>

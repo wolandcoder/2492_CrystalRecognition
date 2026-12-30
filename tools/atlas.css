@@ -1,0 +1,73 @@
+body:has(#flow:not([hidden])) :is(header,main,.end){max-width:none;padding-inline:2.6vw}
+body:has(#flow:not([hidden])) main{padding-top:20px}
+#flow h1{font-size:clamp(25px,2.4vw,36px)}
+#flow .title{align-items:center}
+#totals{padding:0;gap:17px}
+#totals a{display:block}
+#totals b{font-size:17px;margin-right:5px}
+#wide .boardbar{gap:12px;margin:16px 0 10px}
+#legend{position:relative;flex:1;max-width:385px;min-width:215px}
+.findBlock{display:flex;align-items:center;gap:8px;border:1px solid #bbb;border-radius:6px;padding:0 12px;height:36px;font-size:14px}
+.findBlock span{font-size:25px;line-height:1}
+.findBlock:focus-within{border-color:#111}
+.findBlock input{outline:none;width:100%;font-size:14px}
+#matches{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:5;max-height:min(56vh,480px);overflow:auto;background:white;border:1px solid #999;border-radius:6px;box-shadow:0 8px 26px #0001}
+#matches a,#matches p{display:block;padding:9px 13px;font-size:14px;border-bottom:1px solid #eee}
+#matches a:hover,#matches a:focus-visible{background:#111;color:#fff;text-decoration:none}
+#board{height:clamp(490px,calc(100dvh - 258px),1400px);position:relative;overflow:hidden;border:1px solid #aaa;border-radius:8px;cursor:grab;touch-action:none;user-select:none;background:radial-gradient(#0002 .65px,transparent .8px) 0 0/18px 18px}
+#board:active{cursor:grabbing}
+#diagram{display:block;width:100%;height:100%;font:16px Arial,sans-serif}
+#diagram a{cursor:pointer}
+.zoneBorder{fill:white;stroke:#888;stroke-width:2}
+.areaTitle{fill:#151515;cursor:zoom-in!important}
+.areaTitle:hover,.areaTitle:focus-visible{fill:#444}
+.areaTitle text,.overview text{fill:white;font-size:38px;font-weight:600;letter-spacing:-.4px}
+.part.overview rect{fill:#333;stroke:#777}
+.part.overview:hover rect,.part.overview.selected rect{fill:#666}
+.bridge text{font:bold 30px Arial,sans-serif;paint-order:stroke;stroke:white;stroke-width:6px}
+.bridge:hover text{text-decoration:underline}
+.bridge:hover polyline{stroke-width:13px}
+.miniText{display:none}
+.compactMap .areaTitle text{font-size:51px;letter-spacing:-1px}
+.compactMap :is(.nodeTitle,.nodeSub,.wire text,.laneName){display:none}
+.compactMap .miniText{display:block;font:bold 37px Arial,sans-serif;letter-spacing:-1px}
+.compactMap .wire polyline{stroke-width:3.6}
+.compactMap .part rect,.compactMap .part path{stroke-width:4}
+.compactMap .zoneBorder{stroke-width:4}
+.compactMap .overview text{font-size:46px}
+.compactMap .bridge text{font-size:36px;letter-spacing:-1px}
+.underMap{display:flex;justify-content:space-between;align-items:baseline;color:#444;margin:8px 0;gap:20px;font-size:14px}
+.underMap a{flex-shrink:0;color:#111}
+#guide{margin:8px 0 16px}
+#wide:fullscreen #board{height:calc(100dvh - 130px)}
+#wide:fullscreen .boardbar{margin-top:0}
+#zoom button:disabled{opacity:.5;cursor:default}
+@media(max-width:1010px){
+ #legend{max-width:none;order:3;flex:1 0 100%}
+ #board{height:clamp(430px,calc(100dvh - 317px),900px)}
+ #wide:fullscreen #board{height:calc(100dvh - 190px)}
+}
+@media(max-width:820px){
+ #flow .title{align-items:flex-start;gap:6px}
+ #flow #totals{display:none}
+}
+@media(max-width:720px){
+ #zoom{width:100%;justify-content:space-between}
+ #wide .boardbar{gap:8px}
+ .underMap{flex-direction:column;gap:6px}
+ #board{height:clamp(340px,calc(100dvh - 349px),650px)}
+ #wide:fullscreen #board{height:calc(100dvh - 235px)}
+ .findBlock input{font-size:16px}
+}
+.tinyMap .areaTitle text{font-size:68px;letter-spacing:-2px}
+.tinyMap .areaTitle path{stroke:#111;stroke-width:11}
+.tinyMap .part.overview{visibility:hidden}
+.tinyMap .zone{cursor:zoom-in}
+.tinyMap .areaTitle text{transform:translateY(7px)}
+#wide .underMap a{text-decoration:underline}
+.part.linked :is(path,rect){stroke-width:4}
+.compactMap .part.linked :is(path,rect){stroke-width:8}
+.wire.linked polyline{stroke-width:3}
+.compactMap .wire.linked polyline{stroke-width:5.5}
+.bridge.linked polyline{stroke-width:13}
+.bridge.linked text{text-decoration:underline}

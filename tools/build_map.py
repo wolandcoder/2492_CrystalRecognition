@@ -96,7 +96,7 @@ def build():
         ensure_ascii=False,
     )
     template = (ROOT / "tools/map.html").read_text(encoding="utf-8")
-    for asset in ("logic.css", "logic.js"):
+    for asset in ("logic.css", "logic.js", "atlas.css", "atlas.js"):
         template = template.replace("/*" + asset + "*/", (ROOT / "tools" / asset).read_text("utf-8"))
     html = template.replace("/*DATA*/", data.replace("<", r"\u003c"))
     (ROOT / "docs").mkdir(exist_ok=True)

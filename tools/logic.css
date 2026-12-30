@@ -1,14 +1,3 @@
-#workspace:not([hidden]){display:grid;grid-template-columns:224px minmax(0,1fr);gap:22px;border-top:1px solid #ccc;padding-top:20px;margin-top:16px}
-#processes{display:flex;flex-direction:column;gap:3px}
-#processes a{display:flex;align-items:baseline;gap:10px;padding:10px;font-size:14px;line-height:1.28;border-radius:5px}
-#processes small{font:12px var(--mono);opacity:.7}
-#processes a[aria-current],.deep{background:#111;color:white}
-#processes a:hover:not([aria-current]){background:#eee;text-decoration:none}
-.scene{min-width:0}
-.sceneHead h2{font-size:24px}
-.sceneHead p{color:#444;max-width:880px;margin:6px 0 16px;font-size:15px}
-#diagram svg{font:16px Arial,sans-serif;overflow:visible}
-.board{background-color:white;background-size:19px 19px}
 .part{text-anchor:middle;fill:white;cursor:pointer}
 .part path,.part rect{stroke:#111;stroke-width:1.65}
 .part text,.wire text,.laneName{fill:#111}
@@ -18,10 +7,6 @@
 .nodeSub{font-size:15px}
 .wire text,.laneName{font-size:15px;font-weight:500;paint-order:stroke;stroke:white;stroke-width:5;stroke-linejoin:round}
 .laneName{text-anchor:middle;font-weight:600;letter-spacing:.3px}
-#processLinks{margin-top:10px;font-size:14px}
-#processLinks p{padding:9px 0;border-bottom:1px solid #ddd}
-#processLinks a:first-child{font-weight:600;margin-right:10px}
-#processLinks a{display:inline-block}
 .jump,.deep{display:block;border-radius:5px;margin:7px 0;padding:10px;border:1px solid #aaa;font-size:14px}
 .jump span{display:inline-block;min-width:68px;font-weight:bold;margin-right:10px}
 .deep{margin:18px 0;font-weight:600}
@@ -43,30 +28,8 @@
 .back{margin:8px 0}
 .step .source{margin:0}
 .source{max-width:100%}
-#wide:fullscreen #board{max-height:calc(100vh - 260px)}
-@media(max-width:1150px){
- #workspace:not([hidden]){display:block}
- #processes{display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:20px}
- #processes a{padding:7px}
-}
 @media(max-width:720px){
- #processes{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
- #processes a{font-size:13px;gap:5px;padding:6px 4px}
  .step,.step .fork{padding-left:5px}
  .step .statement summary{padding:6px}
- .sceneHead h2{font-size:21px}
- .sceneHead p{font-size:14px}
- .board{max-height:65vh}
  .step code,.ref{font-size:12px}
-}
-
-#mobileProcess{display:none}
-@media(max-width:720px){
- #processes{display:none}
- #mobileProcess{display:block;width:100%;border:1px solid #222;border-radius:6px;padding:10px;font-size:16px;margin-bottom:16px}
- #workspace:not([hidden]){scroll-margin-top:0;padding-top:12px}
- .board{overscroll-behavior-y:auto}
- .sceneHead h2{display:none}
- .legend{display:none}
- .zoom{width:100%;justify-content:space-between}
 }

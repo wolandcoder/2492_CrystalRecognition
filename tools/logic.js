@@ -1,5 +1,5 @@
 // Координаты заданы в системе схемы. Обходы идут по полям между тремя колонками.
-let current='system',height=610;
+let current='system';
 const flows=data.flows, entries=Object.entries;
 const at=(n)=>[204+400*n.x,110+144*n.y];
 const diamond=n=>n.title.endsWith('?');
@@ -56,30 +56,7 @@ function connector(g,[from,to,label,mode]){
  return '<g class="wire" data-from="'+from+'" data-to="'+to+'"><polyline points="'+p.map(v=>v.join(',')).join(' ')+'" fill="none" stroke="#111" stroke-width="1.7" '+(dashed?'stroke-dasharray="6 4"':'')+' marker-end="url(#tip)"/>'+
  (label?'<text transform="translate('+cx+' '+cy+') rotate('+rot+')" text-anchor="'+(vert&&!rot?'start':'middle')+'">'+esc(label)+'</text>':'')+'</g>'
 }
-function shape([key,n]){
- const [x,y]=at(n);
- const form=diamond(n)?'<path d="M-150 0L0 -53L150 0L0 53Z"/>':'<rect x="-134" y="-39" width="268" height="78" rx="8"/>';
- return '<a class="part" data-node="'+key+'" href="#flow|'+current+'|'+key+'" transform="translate('+x+' '+y+')" aria-label="'+esc(n.title)+'">'+form+
- '<text class="nodeTitle" y="'+(diamond(n)?6:-4)+'">'+esc(n.title)+'</text>'+
- (n.sub?'<text class="nodeSub" y="19">'+esc(n.sub)+'</text>':'')+'</a>'
-}
-for(const [id,g] of entries(flows))$('mobileProcess').add(new Option(g.title,id));
-$('mobileProcess').onchange=e=>{location.hash='flow|'+e.target.value};
 const hashNode=(id,key)=>'#flow|'+id+'|'+key;
-function draw(id){
- current=id;$('mobileProcess').value=id;
- const g=flows[id],all=entries(g.nodes);
- height=Math.max(...all.map(([,n])=>at(n)[1]))+84;
- $('diagram').style.height=height+'px';
- $('flowtitle').textContent=g.title;$('flowdesc').textContent=g.desc;
- $('processes').innerHTML=entries(flows).map(([v,f],i)=>'<a href="#flow|'+v+'" '+(v===id?'aria-current="true"':'')+'><small>'+num(i)+'</small>'+esc(f.title)+'</a>').join('');
- $('diagram').innerHTML='<svg width="1208" height="'+height+'" viewBox="0 0 1208 '+height+'" xmlns="http://www.w3.org/2000/svg" aria-label="'+esc(g.title)+'"><defs><marker id="tip" markerWidth="7" markerHeight="7" refX="6.8" refY="3.5" orient="auto"><path d="M0 0L7 3.5 0 7Z" fill="#111"/></marker></defs>'+
- g.cols.map((s,i)=>'<text class="laneName" x="'+(204+400*i)+'" y="22">'+esc(s)+'</text>').join('')+
- g.edges.map(e=>connector(g,e)).join('')+all.map(shape).join('')+'</svg>';
- $('processLinks').innerHTML='<details><summary>Все блоки и переходы</summary>'+all.map(([k,n])=>'<p><a href="'+hashNode(id,k)+'">'+esc(n.title)+'</a> '+g.edges.filter(e=>e[0]===k).map(([,dst,label])=>' <a href="'+hashNode(id,dst)+'">→ '+esc(label?label+' · ':'')+esc(g.nodes[dst].title)+'</a>').join(' ' )+'</p>').join('')+'</details>';
- $('board').scrollTo(0,0);
- fit()
-}
 const codeLink=ref=>'<a class="ref" href="#code|'+esc(ref)+'">'+esc(ref.replace('__core/__camera/__neural/mods/','').replace('__core/__camera/__neural/','').replace('|',' · '))+'</a>';
 function detail(k){
  const g=flows[current],n=g.nodes[k],r=$('reader');
@@ -87,23 +64,23 @@ function detail(k){
   const id=e[out?1:0];
   return '<a class="jump" href="'+hashNode(current,id)+'"><span>'+esc(e[2]||(out?'Далее':'Из блока'))+'</span>'+esc(g.nodes[id].title)+' ↗</a>'
  }).join('');
- const incoming=links(false),outgoing=links(true);
+ const incoming=links(false)+handoffLinks(current,k,false),outgoing=links(true)+handoffLinks(current,k,true);
  r.innerHTML='<div class="blockhead"><span class="idtag">'+esc(g.title)+'</span><button class="compact" id="dismiss">Закрыть ×</button></div><h2 id="unitname">'+esc(n.title)+'</h2>'+
  [n.inp,n.op,n.out].map((v,j)=>'<h4>'+headers[j+1]+'</h4><p>'+esc(v)+'</p>').join('')+
- (n.go?'<a class="deep" href="#flow|'+n.go+'">Схема · '+esc(flows[n.go].title)+' →</a>':'')+
+ (n.go?'<a class="deep" href="#flow|'+n.go+'">Приблизить · '+esc(flows[n.go].title)+' →</a>':'')+
  (outgoing?'<h4>Куда дальше</h4>'+outgoing:'<h4>Конец этой ветви</h4>')+
  '<h4>Функции и код</h4>'+n.refs.map(codeLink).join('')+
  (incoming?'<h4>Откуда пришли</h4>'+incoming:'')+
  (['session','motion','stop'].includes(current)?'<a class="link" href="'+base+'/grbl_core">Внешнее ядро Pibot ↗</a>':'');
  $('dismiss').onclick=()=>r.close();
  r.querySelectorAll('a').forEach(a=>a.onclick=()=>{if(a.hash===location.hash)r.scrollTop=0});
- document.querySelectorAll('.part').forEach(el=>el.classList.toggle('selected',el.dataset.node===k));
+ document.querySelectorAll('.part').forEach(el=>el.classList.toggle('selected',el.dataset.node===k&&el.dataset.flow===current));
  if(!r.open)r.showModal();r.scrollTop=0;$('dismiss').focus({preventScroll:true})
 }
 $('reader').onclose=()=>{
  if($('reader').open)return;
  document.querySelectorAll('.part.selected').forEach(el=>el.classList.remove('selected'));
- if(location.hash.replaceAll(/%7c/ig,'|').startsWith('#flow|'+current+'|'))history.replaceState(null,'','#flow|'+current)
+ if(location.hash.replaceAll(/%7c/ig,'|').startsWith('#flow|'+current+'|'))history.replaceState(null,'','#flow|'+(current==='system'?'all':current))
 };
 $('reader').onclick=e=>{if(e.clientX<$('reader').getBoundingClientRect().left)$('reader').close()};
 const source=(m,start,end)=>'<pre class="source">'+m.source.slice(start-1,end).map((s,k)=>'<i>'+String(start+k).padStart(4)+'</i>  '+esc(s)).join('\n')+'</pre>';
